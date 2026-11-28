@@ -150,6 +150,10 @@ void shutdownSoundML() {
     shutdownListenHost();
 }
 
+void shutdownSoundMLAsync() {
+    shutdownAsyncJobs();
+}
+
 namespace {
 
 // The `bro` root of the calling thread's realm, created and registered when

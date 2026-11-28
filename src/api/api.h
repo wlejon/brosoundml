@@ -45,6 +45,9 @@ void tickSoundMLAsync();
 /// at realm teardown, before the runtime and brotensor go away.
 void shutdownSoundML();
 
+/// Cancel + join only this thread's compute async jobs (for Worker threads).
+void shutdownSoundMLAsync();
+
 // ---- Access ------------------------------------------------------------------
 //
 // Every native that opens a path the app named asks the host's access gate
