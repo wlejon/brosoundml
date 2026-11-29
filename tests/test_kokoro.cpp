@@ -241,11 +241,27 @@ static int run() {
 
             // Only save the CPU output (deterministic baseline) to avoid
             // overwriting it with the device-variant version.
+            static std::vector<float> cpu_audio;
             if (dev == brotensor::Device::CPU) {
+                cpu_audio = audio.samples;
                 const fs::path out_wav = real_root / "synth_hello.wav";
                 audio.write_wav(out_wav.string());
                 std::printf("    synthesize: wrote %s\n",
                             out_wav.string().c_str());
+            } else if (cpu_audio.size() == audio.samples.size()) {
+                // The waveform must stay within reach of the CPU's. The sine
+                // source integrates F0 into phase, so last-bit differences
+                // drift the harmonics: all-FP32 GPU math lands at ~26 dB, and
+                // the tensor-core convs (FP16 operands) at ~27 dB.
+                double sig = 0.0, err = 0.0;
+                for (std::size_t i = 0; i < audio.samples.size(); ++i) {
+                    const double d = double(audio.samples[i]) - double(cpu_audio[i]);
+                    sig += double(cpu_audio[i]) * double(cpu_audio[i]);
+                    err += d * d;
+                }
+                const double snr = 10.0 * std::log10(sig / std::max(err, 1e-30));
+                std::printf("    [%s] synthesize vs CPU: SNR %.1f dB\n", dev_name, snr);
+                CHECK(snr > 20.0, tag("synthesize: waveform matches the CPU's (SNR > 20 dB)"));
             }
 
             // ── Streaming: chunked synthesis == per-chunk synthesize ─────────
