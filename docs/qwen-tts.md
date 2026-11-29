@@ -37,7 +37,8 @@ levers shave it:
   masked attention) is captured as a CUDA graph once and replayed per frame —
   collapsing per-step launch overhead, the same fix applied to the Code
   Predictor's GEMVs and Kokoro's LSTM.
-- **BF16 weight mode.** `load(dir, device, QwenTtsWeightPrecision::BF16)` keeps
+- **BF16 weight mode** (the default on a GPU: `QwenTtsWeightPrecision::Auto`
+  picks BF16 there and FP32 on the CPU). `QwenTtsWeightPrecision::BF16` keeps
   the Talker / Code Predictor projection, MLP and head weights at the
   checkpoint's native BF16 instead of widening them (activations, accumulation,
   norms, embeddings and the KV cache stay FP32) — halving the weight-read
@@ -45,7 +46,7 @@ levers shave it:
   weight to FP32 in register and accumulate in the same order as the FP32 path,
   so the output has matched FP32 mode byte-for-byte in practice (the checkpoint
   is natively BF16); FP32 stays the fixture-gated reference. The
-  `BROSOUNDML_QWEN_BF16` env var switches the qwen-tts tools to this mode.
+  `BROSOUNDML_QWEN_FP32` env var switches the qwen-tts tools to FP32.
 
 ## Variants and voice control
 

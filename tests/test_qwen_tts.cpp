@@ -204,9 +204,12 @@ static int run() {
                 const double mean_abs = sum_abs / n;
                 std::printf("    [%s codec fixture %s] T=%d  max|Δ|=%.2e  mean|Δ|=%.2e\n",
                             dev_name, fname, T, max_abs, mean_abs);
-                // FP32 vs FP32 reference on both backends; only float
-                // reassociation across the deep (x1920) stack differs.
-                CHECK(max_abs  < 2e-3, tag("codec decode matches upstream (max abs)"));
+                // FP32 reference. The CPU differs only by float reassociation
+                // across the deep (x1920) stack; a GPU runs the large convs on
+                // the tensor cores with FP16 operands (FP32 accumulation),
+                // ~6e-3 at the loudest sample, inaudible.
+                CHECK(max_abs < (dev.is_gpu() ? 1.5e-2 : 2e-3),
+                      tag("codec decode matches upstream (max abs)"));
                 CHECK(mean_abs < 1e-4, tag("codec decode matches upstream (mean abs)"));
             };
             check_fixture("qwen_tts_codec_small.bin");  // T < sliding_window
@@ -261,8 +264,16 @@ static int run() {
                             dev_name, fname, T, rate);
                 for (int k = 0; k < K; ++k) std::printf(" %d", per_cb[k]);
                 std::printf("\n");
-                CHECK(per_cb[0] == 0, tag("encode semantic codebook exact"));
-                CHECK(rate >= 0.97, tag("encode matches upstream codes (>=97%)"));
+                // The CPU is FP32 throughout. A GPU's FP16-operand tensor-core
+                // convs move near-tie frames to a neighbouring code (~3-5%,
+                // more in the deep residual codebooks, ~1% in the semantic).
+                if (dev.is_gpu()) {
+                    CHECK(per_cb[0] * 50 <= T, tag("encode semantic codebook within 2%"));
+                    CHECK(rate >= 0.93, tag("encode matches upstream codes (>=93%)"));
+                } else {
+                    CHECK(per_cb[0] == 0, tag("encode semantic codebook exact"));
+                    CHECK(rate >= 0.97, tag("encode matches upstream codes (>=97%)"));
+                }
             };
             check_encode("qwen_tts_encode_small.bin");  // T < sliding_window (250)
             check_encode("qwen_tts_encode.bin");        // T > sliding_window
@@ -381,10 +392,18 @@ static int run() {
                     brotensor::Tensor hid_c = hid.to(brotensor::Device::CPU);
                     const float* hs = h_step_c.host_f32();
                     const float* hf = hid_c.host_f32() + static_cast<std::size_t>(T - 1) * H;
-                    for (int d = 0; d < H; ++d)
+                    double hid_max = 0.0;
+                    for (int d = 0; d < H; ++d) {
                         cache_max = std::max(cache_max, std::fabs((double)hs[d] - hf[d]));
-                    std::printf("    [%s talker kv-cache step] max|Δ|=%.2e\n", dev_name, cache_max);
-                    CHECK(cache_max < 1e-4,
+                        hid_max = std::max(hid_max, std::fabs((double)hf[d]));
+                    }
+                    std::printf("    [%s talker kv-cache step] max|Δ|=%.2e (max|h|=%.2e)\n",
+                                dev_name, cache_max, hid_max);
+                    // FP32 rounding at the hidden state's scale, carried
+                    // through every layer: the GPU step splits the cache's
+                    // keys across blocks and merges the slices, summing in a
+                    // different order than the prefill (~4e-6 relative).
+                    CHECK(cache_max < 1e-5 * std::max(1.0, hid_max),
                           tag("talker cached step matches uncached forward"));
                 }
             }

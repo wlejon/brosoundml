@@ -36,14 +36,14 @@ int main(int argc, char** argv) {
     const std::string language = argc > 4 ? argv[4] : "english";
     const std::string out      = argc > 5 ? argv[5] : "qwen_say.wav";
 
-    const bool bf16 = std::getenv("BROSOUNDML_QWEN_BF16") != nullptr;
-    const auto precision = bf16 ? brosoundml::QwenTtsWeightPrecision::BF16
-                                : brosoundml::QwenTtsWeightPrecision::FP32;
+    const bool fp32 = std::getenv("BROSOUNDML_QWEN_FP32") != nullptr;
+    const auto precision = fp32 ? brosoundml::QwenTtsWeightPrecision::FP32
+                                : brosoundml::QwenTtsWeightPrecision::Auto;
 
     brosoundml::QwenTts q;
     auto t0 = clk::now();
     q.load(root, dev, precision);
-    std::printf("load: %.0f ms%s\n", ms_since(t0), bf16 ? "  (BF16 weights)" : "");
+    std::printf("load: %.0f ms%s\n", ms_since(t0), fp32 ? "  (FP32 weights)" : "");
 
     t0 = clk::now();
     brosoundml::AudioBuffer wav = q.synthesize(text, speaker, language);

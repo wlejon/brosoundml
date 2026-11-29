@@ -292,7 +292,8 @@ void QwenTts::reset(QwenTtsSession& session) const {
 void QwenTts::load(const std::string& model_dir, brotensor::Device device,
                    QwenTtsWeightPrecision precision) {
     brotensor::init();
-    const bool bf16_w = (precision == QwenTtsWeightPrecision::BF16);
+    const bool bf16_w = precision == QwenTtsWeightPrecision::BF16 ||
+                        (precision == QwenTtsWeightPrecision::Auto && device.is_gpu());
 
     const fs::path dir          = model_dir;
     const fs::path cfg_path     = dir / "config.json";

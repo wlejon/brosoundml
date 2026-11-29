@@ -204,9 +204,8 @@ struct UpStack {
     const int L_full = (L - 1) * stride + c.k;
     const int trim   = c.k - stride;
     Lout = L_full - trim;
-    bt::Tensor y = bt::Tensor::zeros_on(x.device, 1, c.cout * Lout, bt::Dtype::FP32);
-    for (int ch = 0; ch < c.cout; ++ch)
-        bt::copy_d2d(full, ch * L_full, y, ch * Lout, Lout);
+    bt::Tensor y = bt::Tensor::empty_on(x.device, 1, c.cout * Lout, bt::Dtype::FP32);
+    bt::copy_d2d_strided(full, 0, L_full, y, 0, Lout, Lout, c.cout);
     return y;
 }
 
@@ -243,9 +242,8 @@ struct UpStack {
     const int L_full = (Lin - 1) * stride + c.k;
     const int target = L0 * stride;
     Lout = target;
-    bt::Tensor y = bt::Tensor::zeros_on(x.device, 1, c.cout * target, bt::Dtype::FP32);
-    for (int ch = 0; ch < c.cout; ++ch)
-        bt::copy_d2d(full, ch * L_full + pad, y, ch * target, target);
+    bt::Tensor y = bt::Tensor::empty_on(x.device, 1, c.cout * target, bt::Dtype::FP32);
+    bt::copy_d2d_strided(full, pad, L_full, y, 0, target, target, c.cout);
     return y;
 }
 

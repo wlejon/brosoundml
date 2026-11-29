@@ -132,9 +132,8 @@ inline bt::Tensor trans_conv(const bt::Tensor& x_ncl, int Cin, int L, const bt::
     const int L_full = (L - 1) * stride + k;
     const int trim   = k - stride;
     const int L_out  = L_full - trim;
-    bt::Tensor y = bt::Tensor::zeros_on(x_ncl.device, 1, Cout * L_out, bt::Dtype::FP32);
-    for (int c = 0; c < Cout; ++c)
-        bt::copy_d2d(full, c * L_full, y, c * L_out, L_out);   // drop the right tail
+    bt::Tensor y = bt::Tensor::empty_on(x_ncl.device, 1, Cout * L_out, bt::Dtype::FP32);
+    bt::copy_d2d_strided(full, 0, L_full, y, 0, L_out, L_out, Cout);   // drop the right tail
     return y;
 }
 

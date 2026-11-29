@@ -302,7 +302,8 @@ struct QwenTtsConfig {
 };
 
 // Storage precision for the Talker / Code Predictor linear weights.
-//   FP32 — widen everything to FP32 (the default). CPU and CUDA produce a
+//   Auto — the default: BF16 on a GPU, FP32 on the CPU.
+//   FP32 — widen everything to FP32. CPU and CUDA produce a
 //          bit-identical discrete code stream; the exact-match fixtures gate
 //          this mode.
 //   BF16 — keep the projection / MLP / head weights at the checkpoint's
@@ -315,7 +316,7 @@ struct QwenTtsConfig {
 //          accumulate in the same order (observed byte-identical waveforms).
 //          Equality is an empirical property of the current kernels, not a
 //          contract; FP32 remains the fixture-gated reference mode.
-enum class QwenTtsWeightPrecision { FP32, BF16 };
+enum class QwenTtsWeightPrecision { Auto, FP32, BF16 };
 
 // Per-stream autoregressive scratch (Talker + Code Predictor captured-graph
 // state). Opaque here — defined in src/qwen_tts_generate.h — so the public
@@ -348,7 +349,7 @@ public:
     // missing / malformed model.
     void load(const std::string& model_dir,
               brotensor::Device device = brotensor::Device::CPU,
-              QwenTtsWeightPrecision precision = QwenTtsWeightPrecision::FP32);
+              QwenTtsWeightPrecision precision = QwenTtsWeightPrecision::Auto);
 
     // Synthesize speech for `text` in `language`. The voice is chosen by variant:
     //   CustomVoice — pass a preset `speaker` name (see speakers()); `instruct`

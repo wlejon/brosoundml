@@ -393,18 +393,16 @@ std::vector<float> Rave::Impl::decode_core(const float* latent, int n_latent, in
         // irfft(rfft(sig) * rfft(ker)) and take the second half (64 samples).
         bt::Tensor sig = bt::Tensor::zeros_on(dev, R, 128, bt::Dtype::FP32);
         bt::Tensor ker = bt::Tensor::zeros_on(dev, R, 128, bt::Dtype::FP32);
-        for (int r = 0; r < R; ++r) {
-            bt::copy_d2d(nz, r * 64, sig, r * 128, 64);          // [0:64]
-            bt::copy_d2d(ir, r * 64, ker, r * 128 + 64, 64);     // [64:128]
-        }
+        bt::copy_d2d_strided(nz, 0, 64, sig, 0, 128, 64, R);    // [0:64]
+        bt::copy_d2d_strided(ir, 0, 64, ker, 64, 128, 64, R);   // [64:128]
         bt::Tensor Sf, Kf, Pf, conv;
         bt::rfft(sig, Sf);
         bt::rfft(ker, Kf);
         bt::complex_mul(Sf, Kf, Pf);
         bt::irfft(Pf, 128, conv);                                // (R, 128)
         // Take the second half (samples [64:128]) of each row.
-        bt::Tensor tail = bt::Tensor::zeros_on(dev, R, 64, bt::Dtype::FP32);
-        for (int r = 0; r < R; ++r) bt::copy_d2d(conv, r * 128 + 64, tail, r * 64, 64);
+        bt::Tensor tail = bt::Tensor::empty_on(dev, R, 64, bt::Dtype::FP32);
+        bt::copy_d2d_strided(conv, 64, 128, tail, 0, 64, 64, R);
 
         // Permute (frame, band) -> (band, frame) and reshape to (nb, T_n*64=Lc),
         // then add to the multiband waveform.

@@ -44,16 +44,16 @@ int main(int argc, char** argv) {
     const std::string root = (argc > 1)
         ? argv[1] : std::string("weights/qwen-tts/0.6B-customvoice");
 
-    const bool bf16 = std::getenv("BROSOUNDML_QWEN_BF16") != nullptr;
+    const bool fp32 = std::getenv("BROSOUNDML_QWEN_FP32") != nullptr;
 
     QwenTts q;
     q.load(root, dev,
-           bf16 ? brosoundml::QwenTtsWeightPrecision::BF16
-                : brosoundml::QwenTtsWeightPrecision::FP32);
+           fp32 ? brosoundml::QwenTtsWeightPrecision::FP32
+                : brosoundml::QwenTtsWeightPrecision::Auto);
     const int K = q.config().codec.num_quantizers;
     const int win = q.config().codec.sliding_window;
-    std::printf("loaded %s on %s (K=%d codebooks, window=%d frames, 12.5 Hz%s)\n\n",
-                root.c_str(), dn, K, win, bf16 ? ", BF16 weights" : "");
+    std::printf("loaded %s on %s (K=%d codebooks, window=%d frames, 12.5 Hz, %s weights)\n\n",
+                root.c_str(), dn, K, win, fp32 ? "FP32" : "BF16");
 
     std::printf("== codec decode_codes (%s) ==\n", dn);
     std::mt19937 rng(123);
