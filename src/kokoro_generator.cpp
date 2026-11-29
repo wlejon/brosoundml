@@ -556,95 +556,39 @@ void HarmonicSource::load_from(const stf::File& f, const KokoroConfig& cfg) {
     l_linear.out_features = 1;
     upload(f, p + "l_linear.weight", 1, harmonic_num + 1, l_linear.W, where);
     upload(f, p + "l_linear.bias",   1, 1,                l_linear.b, where);
+
+    // Initial phases: fundamental at 0, the harmonics spread over [0, 2pi)
+    // (SineGen's rand_ini with rand_ini[:, 0] = 0), from a fixed xorshift.
+    std::vector<float> ph(static_cast<std::size_t>(harmonic_num + 1), 0.0f);
+    uint32_t rng = 123456789u;
+    for (int h = 1; h <= harmonic_num; ++h) {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        ph[h] = static_cast<float>(rng & 0x00FFFFFFu) / static_cast<float>(0x01000000u) *
+                6.28318530717958647692f;
+    }
+    phase0 = bt::Tensor::from_host_on(l_linear.W.device, ph.data(), harmonic_num + 1, 1);
 }
 
 void HarmonicSource::forward(const bt::Tensor& F0_pred, int frame_count,
                              int& signal_len, int& stft_frames,
                              bt::Tensor& har) const {
     signal_len = frame_count * upsample_scale;
-    const float sr_f = static_cast<float>(sample_rate);
     const bt::Device dev = F0_pred.device;
-    const std::vector<float> f0_host = F0_pred.to_host_vector();
-    const float* f0_d = f0_host.data();
-    const int dim = harmonic_num + 1;
 
-    // Deterministic PRNG for bit-exact phase and noise synthesis across runs.
-    uint32_t rng = 123456789u;
-    auto next_u01 = [&rng]() -> float {
-        rng ^= rng << 13;
-        rng ^= rng >> 17;
-        rng ^= rng << 5;
-        return static_cast<float>(rng & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
-    };
+    // SineGen + l_linear + tanh: sine_waves = sin(phase) * sine_amp * uv +
+    // noise, noise = (uv * noise_std + (1 - uv) * sine_amp / 3) * randn, where
+    // noise_std is SourceModuleHnNSF's add_noise_std = 0.003 (absolute, not
+    // scaled by sine_amp). Unvoiced samples carry only the noise, which is
+    // what excites the unvoiced consonants.
+    bt::Tensor f0_row = bt::Tensor::view(dev, F0_pred.data, 1, frame_count, bt::Dtype::FP32);
+    bt::Tensor har_source = bt::Tensor::empty_on(dev, 1, signal_len, bt::Dtype::FP32);
+    bt::sine_source_forward(f0_row, phase0, l_linear.W, l_linear.b, upsample_scale,
+                            static_cast<float>(sample_rate), sine_amp, /*noise_std=*/0.003f,
+                            /*uv_std=*/sine_amp / 3.0f, /*key=*/0x6b6f6b6f726fULL, har_source);
 
-    // Standard normal draws (Box-Muller over the same deterministic stream):
-    // upstream adds torch.randn noise, and a uniform draw of the same bound
-    // carries a different spectrum and ~0.6x the power.
-    float spare = 0.0f;
-    bool have_spare = false;
-    auto next_normal = [&]() -> float {
-        if (have_spare) { have_spare = false; return spare; }
-        float u1 = next_u01();
-        while (u1 <= 0.0f) u1 = next_u01();
-        const float u2 = next_u01();
-        const float r = std::sqrt(-2.0f * std::log(u1));
-        const float a = 6.28318530717958647692f * u2;
-        spare = r * std::sin(a);
-        have_spare = true;
-        return r * std::cos(a);
-    };
-
-    // Initial phases for harmonics: fundamental at 0, higher harmonics
-    // distributed in [0, 2pi) (SineGen's rand_ini, with rand_ini[:, 0] = 0).
-    std::vector<float> phases(dim, 0.0f);
-    for (int h = 1; h < dim; ++h) {
-        phases[h] = next_u01() * 6.28318530717958647692f;
-    }
-
-    // SineGen: sine_waves = sin(phase) * sine_amp * uv + noise, where
-    // noise = (uv * noise_std + (1 - uv) * sine_amp / 3) * randn. noise_std is
-    // SourceModuleHnNSF's add_noise_std = 0.003, an absolute level (not scaled
-    // by sine_amp). Unvoiced samples carry only the noise, which is what
-    // excites the unvoiced consonants.
-    std::vector<float> sine_waves(static_cast<std::size_t>(signal_len) * dim, 0.0f);
-    const float noise_std = 0.003f;
-    const float uv_std = sine_amp / 3.0f;
-
-    for (int t = 0; t < signal_len; ++t) {
-        const int frame = t / upsample_scale;
-        const float f0 = f0_d[std::min(frame, frame_count - 1)];
-        const bool voiced = (f0 > 0.0f);
-
-        for (int h = 0; h < dim; ++h) {
-            float sample_val = 0.0f;
-            if (voiced) {
-                const float omega = 6.28318530717958647692f *
-                                    static_cast<float>(h + 1) * f0 / sr_f;
-                phases[h] += omega;
-                if (phases[h] > 6.28318530717958647692f) {
-                    phases[h] -= 6.28318530717958647692f;
-                }
-                sample_val = std::sin(phases[h]) * sine_amp + next_normal() * noise_std;
-            } else {
-                sample_val = next_normal() * uv_std;
-            }
-            sine_waves[static_cast<std::size_t>(t) * dim + h] = sample_val;
-        }
-    }
-
-    // 2. l_linear: (signal_len, dim) -> (signal_len, 1).
-    bt::Tensor sine_t = bt::Tensor::from_host_on(dev, sine_waves.data(),
-                                                 signal_len, dim);
-    bt::Tensor merged = bt::Tensor::empty_on(dev, 0, 0, bt::Dtype::FP32);
-    bt::linear_forward_batched(l_linear.W, l_linear.b, sine_t, merged);
-
-    // 3. tanh.
-    bt::Tensor tanh_out = bt::Tensor::empty_on(dev, 0, 0, bt::Dtype::FP32);
-    bt::tanh_forward(merged, tanh_out);
-
-    // 4. STFT on har_source (1, signal_len).
-    bt::Tensor har_source = bt::Tensor::zeros_on(dev, 1, signal_len, bt::Dtype::FP32);
-    bt::copy_d2d(tanh_out, 0, har_source, 0, signal_len);
+    // STFT on har_source (1, signal_len).
 
     bt::Tensor window_host = hann_window_periodic(win_size);
     bt::Tensor window = window_host.to(dev);

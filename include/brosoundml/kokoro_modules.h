@@ -271,11 +271,11 @@ struct AdaINResBlock1Weights {
 // ─── HarmonicSource (deterministic SineGen approximation) ──────────────────
 //
 // Generates the harmonic-source `har` stack the Generator's noise branch
-// consumes. Mirrors kokoro/istftnet.py::Generator's m_source path with one
-// simplification: torch's RNG-driven initial-phase noise and additive
-// gaussian noise are dropped. The result is a clean sinusoidal source —
-// not bit-equal to the upstream audio, but deterministic and audibly
-// TTS-shaped.
+// consumes. Mirrors kokoro/istftnet.py::Generator's m_source path (SineGen +
+// l_linear + tanh, brotensor::sine_source_forward on the device) with fixed
+// draws in place of torch's RNG: initial phases chosen once at load, the
+// additive gaussian noise from a fixed Philox key. Not bit-equal to the
+// upstream audio, but deterministic and of the same distribution.
 //
 // Layout of weights on disk (under decoder.module.generator.m_source.l_linear.*):
 //   l_linear.weight  (1, harmonic_num + 1) — merges the 9 harmonic channels
@@ -289,6 +289,7 @@ struct HarmonicSource {
     int win_size       = 0;
     float sine_amp     = 0.1f;
     Linear l_linear;          // (1, harmonic_num + 1)
+    brotensor::Tensor phase0; // (harmonic_num + 1, 1) initial phases, radians; [0] = 0
 
     void load_from(const brotensor::safetensors::File& f, const KokoroConfig& cfg);
     // F0_pred: (1, frame_count) per-frame fundamental frequency in Hz.
