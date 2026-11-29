@@ -2,6 +2,7 @@
 
 #include "mel_slaney.h"
 #include "qwen_tts_device.h"   // qtd:: device-neutral helpers
+#include "weight_upload.h"
 
 #include <brotensor/ops.h>
 #include <brotensor/runtime.h>
@@ -33,15 +34,10 @@ const sf::TensorView& need(const sf::File& f, const std::string& name) {
     return *v;
 }
 
-// Upload a weight to FP32 on `dev` (widening F16/BF16 host-side).
+// Upload a weight to FP32 on `dev` (F16/BF16 widened on the device).
 bt::Tensor up(const sf::File& f, const std::string& name, int rows, int cols,
               bt::Device dev) {
-    bt::Tensor t;
-    {
-        bt::DeviceScope cpu(bt::Device::CPU);
-        sf::upload_compute_checked(need(f, name), rows, cols, t, name);
-    }
-    return (dev == bt::Device::CPU) ? t : t.to(dev);
+    return weights::upload_fp32(need(f, name), rows, cols, dev, name);
 }
 bt::Tensor up_vec(const sf::File& f, const std::string& name, int n,
                   bt::Device dev) {

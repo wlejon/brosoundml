@@ -2,6 +2,7 @@
 
 #include "mel_slaney.h"
 #include "qwen_tts_device.h"   // qtd:: device-neutral helpers (model-agnostic)
+#include "weight_upload.h"
 
 #include <brotensor/detail/cpu/thread_pool.h>
 #include <brotensor/ops.h>
@@ -32,18 +33,11 @@ const sf::TensorView& need(const Source& f, const std::string& name) {
     return *v;
 }
 
-// Upload a weight to FP32 on `dev`. The checkpoint is BF16 on disk;
-// upload_compute_checked under a CPU scope widens it to host FP32, then it is
-// migrated to the target device (same pattern as the Qwen3-TTS Talker).
+// Upload a weight to FP32 on `dev` (BF16 on disk, widened on the device).
 template <typename Source>
 bt::Tensor up(const Source& f, const std::string& name, int rows, int cols,
               bt::Device dev) {
-    bt::Tensor t;
-    {
-        bt::DeviceScope cpu(bt::Device::CPU);
-        sf::upload_compute_checked(need(f, name), rows, cols, t, name);
-    }
-    return (dev == bt::Device::CPU) ? t : t.to(dev);
+    return weights::upload_fp32(need(f, name), rows, cols, dev, name);
 }
 template <typename Source>
 bt::Tensor up_vec(const Source& f, const std::string& name, int n,

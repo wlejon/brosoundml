@@ -1,6 +1,7 @@
 #include "qwen_asr_decoder.h"
 
 #include "qwen_tts_device.h"   // qtd:: device-neutral helpers (model-agnostic)
+#include "weight_upload.h"
 
 #include <brotensor/ops.h>
 #include <brotensor/runtime.h>
@@ -29,17 +30,11 @@ const sf::TensorView& need(const Source& f, const std::string& name) {
     return *v;
 }
 
-// Upload a weight to FP32 on `dev` (BF16 on disk; widened host-side first —
-// same pattern as the Qwen3-TTS Talker).
+// Upload a weight to FP32 on `dev` (BF16 on disk, widened on the device).
 template <typename Source>
 bt::Tensor up(const Source& f, const std::string& name, int rows, int cols,
               bt::Device dev) {
-    bt::Tensor t;
-    {
-        bt::DeviceScope cpu(bt::Device::CPU);
-        sf::upload_compute_checked(need(f, name), rows, cols, t, name);
-    }
-    return (dev == bt::Device::CPU) ? t : t.to(dev);
+    return weights::upload_fp32(need(f, name), rows, cols, dev, name);
 }
 template <typename Source>
 bt::Tensor up_vec(const Source& f, const std::string& name, int n,
@@ -64,7 +59,11 @@ void load_decoder_impl(QwenAsrDecoder& self, const Source& f, const QwenAsrConfi
         fail("config not parsed (zero dims)");
 
     self.embed_tokens = up(f, "thinker.model.embed_tokens.weight", self.vocab, self.hidden, dev);
-    self.lm_head      = up(f, "thinker.lm_head.weight", self.vocab, self.hidden, dev);
+    // On a GPU the projection weights (and the LM head) go back to the
+    // checkpoint's BF16: linear() reads them at half the bandwidth against
+    // the FP32 activations.
+    const bool w16 = dev.is_gpu();
+    self.lm_head      = qtd::narrow_bf16(up(f, "thinker.lm_head.weight", self.vocab, self.hidden, dev), w16);
     self.final_norm   = up_vec(f, "thinker.model.norm.weight", self.hidden, dev);
 
     // RoPE convention bridge: permute q/k projection rows (and q/k_norm) from
@@ -86,15 +85,15 @@ void load_decoder_impl(QwenAsrDecoder& self, const Source& f, const QwenAsrConfi
         QwenAsrDecoderLayer& dl = self.layers[static_cast<std::size_t>(i)];
         dl.in_ln   = up_vec(f, L + "input_layernorm.weight", self.hidden, dev);
         dl.post_ln = up_vec(f, L + "post_attention_layernorm.weight", self.hidden, dev);
-        dl.qw      = qtd::gather_rows(up(f, L + "self_attn.q_proj.weight", qd, self.hidden, dev), q_perm);
-        dl.kw      = qtd::gather_rows(up(f, L + "self_attn.k_proj.weight", kd, self.hidden, dev), k_perm);
-        dl.vw      = up(f, L + "self_attn.v_proj.weight", kd, self.hidden, dev);
-        dl.ow      = up(f, L + "self_attn.o_proj.weight", self.hidden, qd, dev);
+        dl.qw      = qtd::narrow_bf16(qtd::gather_rows(up(f, L + "self_attn.q_proj.weight", qd, self.hidden, dev), q_perm), w16);
+        dl.kw      = qtd::narrow_bf16(qtd::gather_rows(up(f, L + "self_attn.k_proj.weight", kd, self.hidden, dev), k_perm), w16);
+        dl.vw      = qtd::narrow_bf16(up(f, L + "self_attn.v_proj.weight", kd, self.hidden, dev), w16);
+        dl.ow      = qtd::narrow_bf16(up(f, L + "self_attn.o_proj.weight", self.hidden, qd, dev), w16);
         dl.q_norm  = qtd::gather_rows(up_vec(f, L + "self_attn.q_norm.weight", self.head_dim, dev), hd_perm);
         dl.k_norm  = qtd::gather_rows(up_vec(f, L + "self_attn.k_norm.weight", self.head_dim, dev), hd_perm);
-        dl.gate    = up(f, L + "mlp.gate_proj.weight", self.intermediate, self.hidden, dev);
-        dl.up      = up(f, L + "mlp.up_proj.weight", self.intermediate, self.hidden, dev);
-        dl.down    = up(f, L + "mlp.down_proj.weight", self.hidden, self.intermediate, dev);
+        dl.gate    = qtd::narrow_bf16(up(f, L + "mlp.gate_proj.weight", self.intermediate, self.hidden, dev), w16);
+        dl.up      = qtd::narrow_bf16(up(f, L + "mlp.up_proj.weight", self.intermediate, self.hidden, dev), w16);
+        dl.down    = qtd::narrow_bf16(up(f, L + "mlp.down_proj.weight", self.hidden, self.intermediate, dev), w16);
     }
 }
 

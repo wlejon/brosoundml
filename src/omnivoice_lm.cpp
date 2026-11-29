@@ -4,6 +4,7 @@
 
 #include "omnivoice_prompt.h"
 #include "qwen_tts_device.h"
+#include "weight_upload.h"
 
 #include <brotensor/detail/dispatch.h>
 #include <brotensor/detail/hash_rng.h>
@@ -37,21 +38,10 @@ const sf::TensorView& need(const sf::File& f, const std::string& name) {
     return *v;
 }
 
-// Upload a (rows, cols) weight as FP32 (widening a BF16/F16 checkpoint on the
-// way) onto `dev`.
+// Upload a (rows, cols) weight as FP32 onto `dev` (a BF16/F16 checkpoint
+// widened on the device).
 bt::Tensor up(const sf::File& f, const std::string& name, int rows, int cols, bt::Device dev) {
-    const sf::TensorView& v = need(f, name);
-    long long n = 1;
-    for (int64_t d : v.shape) n *= d;
-    if (n != static_cast<long long>(rows) * cols)
-        fail("tensor '" + name + "' has " + std::to_string(n) + " elements, expected " +
-             std::to_string(rows) + "x" + std::to_string(cols));
-    bt::Tensor t;
-    {
-        bt::DeviceScope cpu(bt::Device::CPU);
-        sf::upload_as(v, rows, cols, bt::Dtype::FP32, t);
-    }
-    return (dev == bt::Device::CPU) ? t : t.to(dev);
+    return weights::upload_fp32(need(f, name), rows, cols, dev, "OmniVoiceLm " + name);
 }
 
 bt::Tensor up_vec(const sf::File& f, const std::string& name, int n, bt::Device dev) {

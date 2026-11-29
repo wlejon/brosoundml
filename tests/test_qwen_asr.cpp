@@ -287,7 +287,12 @@ static int run() {
             diff_stats(logits, fx.logits.data(), fx.logits.size(), max_d, mean_d);
             std::printf("    [%s logits] max|Δ|=%.2e  mean|Δ|=%.2e\n",
                         dev_name, max_d, mean_d);
-            CHECK(max_d < 5e-2f, "prefill logits match upstream");
+            // On a GPU the decoder's projections are BF16 weights and a
+            // prefill rounds its activations to BF16 for the tensor cores:
+            // ~3 significant digits on logits of magnitude ~20.
+            const bool gpu = dev.is_gpu();
+            CHECK(max_d < (gpu ? 4e-1f : 5e-2f) && mean_d < (gpu ? 6e-2f : 1e-2f),
+                  "prefill logits match upstream");
         }
 
         // 4. end-to-end greedy transcription (token-exact).

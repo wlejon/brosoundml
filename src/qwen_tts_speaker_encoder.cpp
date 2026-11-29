@@ -1,5 +1,7 @@
 #include "qwen_tts_speaker_encoder.h"
 
+#include "weight_upload.h"
+
 #include <brotensor/ops.h>
 #include <brotensor/runtime.h>
 
@@ -28,25 +30,13 @@ const sf::TensorView& need(const sf::File& f, const std::string& name) {
 }
 
 // Load a Conv1d (`prefix`.weight / `prefix`.bias). Speaker-encoder weights are
-// BF16 on disk (like the talker); upload_compute_checked widens to the CPU
-// compute dtype (FP32). The FP32 weights are then moved to `dev` — keeping
-// FP32 on the GPU (conv2d_forward has an FP32 path) so the convolutions match
-// the CPU reference bit-for-bit rather than narrowing to FP16.
+// BF16 on disk (like the talker), widened to FP32 on `dev`.
 QwenTtsSpkConv load_conv(const sf::File& f, const std::string& prefix,
                          int cin, int cout, int k, int dilation, bt::Device dev) {
     QwenTtsSpkConv c;
     c.cin = cin; c.cout = cout; c.k = k; c.dilation = dilation;
-    {
-        bt::DeviceScope cpu(bt::Device::CPU);
-        sf::upload_compute_checked(need(f, prefix + ".weight"), cout, cin * k, c.w,
-                                   prefix + ".weight");
-        sf::upload_compute_checked(need(f, prefix + ".bias"), cout, 1, c.b,
-                                   prefix + ".bias");
-    }
-    if (dev != bt::Device::CPU) {
-        c.w = c.w.to(dev);
-        c.b = c.b.to(dev);
-    }
+    c.w = weights::upload_fp32(need(f, prefix + ".weight"), cout, cin * k, dev, prefix + ".weight");
+    c.b = weights::upload_fp32(need(f, prefix + ".bias"), cout, 1, dev, prefix + ".bias");
     return c;
 }
 

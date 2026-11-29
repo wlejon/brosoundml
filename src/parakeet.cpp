@@ -3,6 +3,7 @@
 #include "brotensor/json.h"
 #include "parakeet_modules.h"
 #include "qwen_tts_device.h"   // qtd:: device-neutral helpers
+#include "weight_upload.h"
 
 #include <brotensor/ops.h>
 #include <brotensor/runtime.h>
@@ -105,12 +106,7 @@ const sf::TensorView& need(const sf::File& f, const std::string& name,
 }
 bt::Tensor up(const sf::File& f, const std::string& name, int rows, int cols,
               bt::Device dev, const std::string& where) {
-    bt::Tensor t;
-    {
-        bt::DeviceScope cpu(bt::Device::CPU);
-        sf::upload_compute_checked(need(f, name, where), rows, cols, t, name);
-    }
-    return (dev == bt::Device::CPU) ? t : t.to(dev);
+    return weights::upload_fp32(need(f, name, where), rows, cols, dev, name);
 }
 bt::Tensor up_vec(const sf::File& f, const std::string& name, int n,
                   bt::Device dev, const std::string& where) {

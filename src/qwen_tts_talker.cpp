@@ -1,6 +1,7 @@
 #include "qwen_tts_talker.h"
 
 #include "qwen_tts_device.h"
+#include "weight_upload.h"
 
 #include <brotensor/ops.h>
 #include <brotensor/runtime.h>
@@ -31,19 +32,10 @@ const sf::TensorView& need(const sf::File& f, const std::string& name) {
     return *v;
 }
 
-// Upload a weight to FP32 on `dev`. The talker checkpoint is BF16 on disk;
-// upload_compute_checked under a CPU scope widens it to host FP32, then it is
-// migrated to the target device. FP32 on every backend keeps the CUDA path
-// numerically aligned with CPU (brotensor's matmul / rms_norm / rope_apply /
-// silu all have FP32 CUDA kernels).
+// Upload a weight to FP32 on `dev` (BF16 on disk, widened on the device).
 bt::Tensor up(const sf::File& f, const std::string& name, int rows, int cols,
               bt::Device dev) {
-    bt::Tensor t;
-    {
-        bt::DeviceScope cpu(bt::Device::CPU);
-        sf::upload_compute_checked(need(f, name), rows, cols, t, name);
-    }
-    return (dev == bt::Device::CPU) ? t : t.to(dev);
+    return weights::upload_fp32(need(f, name), rows, cols, dev, name);
 }
 bt::Tensor up_vec(const sf::File& f, const std::string& name, int n,
                   bt::Device dev) {
