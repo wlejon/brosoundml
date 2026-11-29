@@ -94,7 +94,11 @@ attention are free functions over a KV cache — `flash_attention_forward` on
 CPU, FP32 `flash_attention_windowed_forward` on GPU so the cached K/V never
 round-trips through FP16. Device-neutral CPU + CUDA: weights load to the
 requested device and the encoder/decoder forwards stay on-device (one logits
-download per decode step). Greedy token selection is a host argmax, not a
+download per decode step). On a GPU every projection weight (attention, MLP,
+the LM head) stays 16 bit (BF16 from a BF16 checkpoint, else FP16), read by
+`linear_forward_batched` against the FP32 activations; norms, biases,
+embeddings and the convolutions are FP32. large-v3 transcribes the 11 s test
+clip in 1.25 s end to end on a 4090, load included. Greedy token selection is a host argmax, not a
 `sample_logits` op.
 
 ## Tools

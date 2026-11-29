@@ -1,6 +1,7 @@
 #include "brosoundml/whisper_modules.h"
 
 #include "qwen_tts_device.h"
+#include "whisper_load.h"
 
 #include <brotensor/cuda_graph.h>
 #include <brotensor/detail/dispatch.h>
@@ -40,58 +41,10 @@ bt::Tensor upload_int32_idx(bt::Device dev, const std::int32_t* host_idx, int n)
     return t;
 }
 
-thread_local bt::Device g_load_device = bt::Device::CPU;
-
-void upload(const stf::File& f, const std::string& key,
-            int rows, int cols, bt::Tensor& dst,
-            const std::string& where) {
-    const stf::TensorView* view = f.find(key);
-    if (!view) fail(where, "missing safetensors key '" + key + "'");
-    const std::int64_t n = view->numel();
-    if (n != static_cast<std::int64_t>(rows) * cols) {
-        fail(where, "tensor '" + key + "' has " + std::to_string(n) +
-                    " elements; expected " +
-                    std::to_string(static_cast<std::int64_t>(rows) * cols));
-    }
-
-    if (view->dtype == stf::Dtype::F32) {
-        stf::upload(*view, rows, cols, dst);
-    } else if (view->dtype == stf::Dtype::F16 || view->dtype == stf::Dtype::BF16) {
-        const bool isF16 = (view->dtype == stf::Dtype::F16);
-        const auto* src = reinterpret_cast<const std::uint16_t*>(view->data);
-        std::vector<float> tmp(static_cast<std::size_t>(n));
-        for (std::int64_t i = 0; i < n; ++i)
-            tmp[static_cast<std::size_t>(i)] =
-                isF16 ? bt::fp16_bits_to_fp32(src[i]) : bt::bf16_bits_to_fp32(src[i]);
-        dst = bt::Tensor::empty_on(bt::Device::CPU, rows, cols, bt::Dtype::FP32);
-        std::memcpy(dst.data, tmp.data(), tmp.size() * sizeof(float));
-    } else {
-        fail(where, "tensor '" + key + "' has unsupported dtype " +
-                    std::to_string(static_cast<int>(view->dtype)) +
-                    " (need F32, F16, or BF16)");
-    }
-    if (dst.device != g_load_device) {
-        dst = dst.to(g_load_device);
-    }
-}
-
-void load_linear(const stf::File& f, const std::string& prefix,
-                 int out_features, int in_features,
-                 Linear& lin, const std::string& where) {
-    lin.in_features  = in_features;
-    lin.out_features = out_features;
-    upload(f, prefix + ".weight", out_features, in_features, lin.W, where);
-    upload(f, prefix + ".bias",   out_features, 1,           lin.b, where);
-}
-
-void load_layernorm(const stf::File& f, const std::string& prefix,
-                    int features, float eps,
-                    LayerNorm& ln, const std::string& where) {
-    ln.features = features;
-    ln.eps      = eps;
-    upload(f, prefix + ".weight", features, 1, ln.gamma, where);
-    upload(f, prefix + ".bias",   features, 1, ln.beta,  where);
-}
+using whisper_load::g_load_device;
+using whisper_load::load_layernorm;
+using whisper_load::load_linear;
+using whisper_load::upload;
 
 }  // namespace
 
@@ -318,25 +271,25 @@ void WhisperDecoderLayer::load_from(const stf::File& f,
     load_layernorm(f, prefix + "self_attn_layer_norm", dm, 1e-5f,
                    self_attn_layer_norm, where);
 
-    upload(f, prefix + "self_attn.q_proj.weight",   dm, dm, self_Wq, where);
+    upload(f, prefix + "self_attn.q_proj.weight",   dm, dm, self_Wq, where, true);
     upload(f, prefix + "self_attn.q_proj.bias",     dm, 1,  self_bq, where);
-    upload(f, prefix + "self_attn.k_proj.weight",   dm, dm, self_Wk, where);
+    upload(f, prefix + "self_attn.k_proj.weight",   dm, dm, self_Wk, where, true);
     self_bk = bt::Tensor::zeros_on(device, dm, 1, bt::Dtype::FP32);
-    upload(f, prefix + "self_attn.v_proj.weight",   dm, dm, self_Wv, where);
+    upload(f, prefix + "self_attn.v_proj.weight",   dm, dm, self_Wv, where, true);
     upload(f, prefix + "self_attn.v_proj.bias",     dm, 1,  self_bv, where);
-    upload(f, prefix + "self_attn.out_proj.weight", dm, dm, self_Wo, where);
+    upload(f, prefix + "self_attn.out_proj.weight", dm, dm, self_Wo, where, true);
     upload(f, prefix + "self_attn.out_proj.bias",   dm, 1,  self_bo, where);
 
     load_layernorm(f, prefix + "encoder_attn_layer_norm", dm, 1e-5f,
                    encoder_attn_layer_norm, where);
 
-    upload(f, prefix + "encoder_attn.q_proj.weight",   dm, dm, cross_Wq, where);
+    upload(f, prefix + "encoder_attn.q_proj.weight",   dm, dm, cross_Wq, where, true);
     upload(f, prefix + "encoder_attn.q_proj.bias",     dm, 1,  cross_bq, where);
-    upload(f, prefix + "encoder_attn.k_proj.weight",   dm, dm, cross_Wk, where);
+    upload(f, prefix + "encoder_attn.k_proj.weight",   dm, dm, cross_Wk, where, true);
     cross_bk = bt::Tensor::zeros_on(device, dm, 1, bt::Dtype::FP32);
-    upload(f, prefix + "encoder_attn.v_proj.weight",   dm, dm, cross_Wv, where);
+    upload(f, prefix + "encoder_attn.v_proj.weight",   dm, dm, cross_Wv, where, true);
     upload(f, prefix + "encoder_attn.v_proj.bias",     dm, 1,  cross_bv, where);
-    upload(f, prefix + "encoder_attn.out_proj.weight", dm, dm, cross_Wo, where);
+    upload(f, prefix + "encoder_attn.out_proj.weight", dm, dm, cross_Wo, where, true);
     upload(f, prefix + "encoder_attn.out_proj.bias",   dm, 1,  cross_bo, where);
 
     load_layernorm(f, prefix + "final_layer_norm", dm, 1e-5f,
@@ -433,15 +386,14 @@ void WhisperDecoder::load_from(const stf::File& f,
     proj_out_explicit = false;
     if (const stf::TensorView* v = f.find("proj_out.weight")) {
         (void)v;
-        upload(f, "proj_out.weight", vocab, dm, proj_out_weight, where);
+        upload(f, "proj_out.weight", vocab, dm, proj_out_weight, where, true);
         proj_out_explicit = true;
+        lm_head = proj_out_weight;
     } else {
         proj_out_weight = bt::Tensor{};
+        upload(f, p + "embed_tokens.weight", vocab, dm, lm_head, where, true);
     }
-
-    const bt::Tensor& Wlm = proj_out_explicit ? proj_out_weight : embed_tokens;
-    lm_head_T = bt::Tensor::empty_on(Wlm.device, 0, 0, bt::Dtype::FP32);
-    bt::nchw_to_sequence(Wlm, /*N=*/1, /*C=*/vocab, /*H=*/1, /*W=*/dm, lm_head_T);
+    lm_bias = bt::Tensor::zeros_on(device, vocab, 1, bt::Dtype::FP32);
 }
 
 void WhisperDecoder::prime_cross(const bt::Tensor& encoder_hidden,
@@ -524,14 +476,14 @@ void WhisperDecoder::forward(const std::int32_t* token_ids, int T,
     bt::Tensor hidden = bt::Tensor::empty_on(x.device, 0, 0, bt::Dtype::FP32);
     layer_norm.forward(x, hidden);          // (T, d_model)
 
-    if (lm_head_T.rows != d_model || lm_head_T.cols != vocab_size) {
-        fail(where, "lm_head_T not built — load_from() must run first");
+    if (lm_head.rows != vocab_size || lm_head.cols != d_model) {
+        fail(where, "lm_head not built — load_from() must run first");
     }
     if (logits.device != hidden.device || logits.rows != T ||
         logits.cols != vocab_size || logits.dtype != bt::Dtype::FP32) {
         logits = bt::Tensor::empty_on(hidden.device, T, vocab_size, bt::Dtype::FP32);
     }
-    bt::matmul(hidden, lm_head_T, logits);  // (T, vocab_size)
+    bt::linear_forward_batched(lm_head, lm_bias, hidden, logits);  // (T, vocab_size)
 }
 
 // ─── Captured decode session ───────────────────────────────────────────────
@@ -621,7 +573,7 @@ void whisper_step_body(const WhisperDecoder& d, WhisperKVCache& cache,
     }
 
     d.layer_norm.forward(st.hs, st.hidden_n);
-    bt::matmul(st.hidden_n, d.lm_head_T, st.logits);   // (1, vocab_size)
+    bt::linear_forward_batched(d.lm_head, d.lm_bias, st.hidden_n, st.logits);  // (1, vocab_size)
 }
 
 }  // namespace

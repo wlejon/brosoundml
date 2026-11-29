@@ -1,6 +1,7 @@
 #include "brosoundml/whisper_modules.h"
 
 #include "mel_slaney.h"
+#include "whisper_load.h"
 
 #include <brotensor/detail/cpu/thread_pool.h>
 #include <brotensor/detail/dispatch.h>
@@ -26,61 +27,10 @@ namespace {
     throw std::runtime_error("brosoundml: " + where + ": " + msg);
 }
 
-// Thread-local target device for the upload helper. Each public `load_from`
-// in this file sets this from its own `device` parameter and the upload helper
-// migrates every uploaded tensor to it.
-thread_local bt::Device g_load_device = bt::Device::CPU;
-
-void upload(const stf::File& f, const std::string& key,
-            int rows, int cols, bt::Tensor& dst,
-            const std::string& where) {
-    const stf::TensorView* view = f.find(key);
-    if (!view) fail(where, "missing safetensors key '" + key + "'");
-    const std::int64_t n = view->numel();
-    if (n != static_cast<std::int64_t>(rows) * cols) {
-        fail(where, "tensor '" + key + "' has " + std::to_string(n) +
-                    " elements; expected " +
-                    std::to_string(static_cast<std::int64_t>(rows) * cols));
-    }
-
-    if (view->dtype == stf::Dtype::F32) {
-        stf::upload(*view, rows, cols, dst);
-    } else if (view->dtype == stf::Dtype::F16 || view->dtype == stf::Dtype::BF16) {
-        const bool isF16 = (view->dtype == stf::Dtype::F16);
-        const auto* src = reinterpret_cast<const std::uint16_t*>(view->data);
-        std::vector<float> tmp(static_cast<std::size_t>(n));
-        for (std::int64_t i = 0; i < n; ++i)
-            tmp[static_cast<std::size_t>(i)] =
-                isF16 ? bt::fp16_bits_to_fp32(src[i]) : bt::bf16_bits_to_fp32(src[i]);
-        dst = bt::Tensor::empty_on(bt::Device::CPU, rows, cols, bt::Dtype::FP32);
-        std::memcpy(dst.data, tmp.data(), tmp.size() * sizeof(float));
-    } else {
-        fail(where, "tensor '" + key + "' has unsupported dtype " +
-                    std::to_string(static_cast<int>(view->dtype)) +
-                    " (need F32, F16, or BF16)");
-    }
-    if (dst.device != g_load_device) {
-        dst = dst.to(g_load_device);
-    }
-}
-
-void load_linear(const stf::File& f, const std::string& prefix,
-                 int out_features, int in_features,
-                 Linear& lin, const std::string& where) {
-    lin.in_features  = in_features;
-    lin.out_features = out_features;
-    upload(f, prefix + ".weight", out_features, in_features, lin.W, where);
-    upload(f, prefix + ".bias",   out_features, 1,           lin.b, where);
-}
-
-void load_layernorm(const stf::File& f, const std::string& prefix,
-                    int features, float eps,
-                    LayerNorm& ln, const std::string& where) {
-    ln.features = features;
-    ln.eps      = eps;
-    upload(f, prefix + ".weight", features, 1, ln.gamma, where);
-    upload(f, prefix + ".bias",   features, 1, ln.beta,  where);
-}
+using whisper_load::g_load_device;
+using whisper_load::load_layernorm;
+using whisper_load::load_linear;
+using whisper_load::upload;
 
 }  // namespace
 
@@ -257,13 +207,13 @@ void WhisperEncoderLayer::load_from(const stf::File& f,
 
     self_attn.num_heads = nh;
     self_attn.embed_dim = dm;
-    upload(f, prefix + "self_attn.q_proj.weight",   dm, dm, self_attn.Wq, where);
+    upload(f, prefix + "self_attn.q_proj.weight",   dm, dm, self_attn.Wq, where, true);
     upload(f, prefix + "self_attn.q_proj.bias",     dm, 1,  self_attn.bq, where);
-    upload(f, prefix + "self_attn.k_proj.weight",   dm, dm, self_attn.Wk, where);
+    upload(f, prefix + "self_attn.k_proj.weight",   dm, dm, self_attn.Wk, where, true);
     self_attn.bk = bt::Tensor::zeros_on(device, dm, 1, bt::Dtype::FP32);
-    upload(f, prefix + "self_attn.v_proj.weight",   dm, dm, self_attn.Wv, where);
+    upload(f, prefix + "self_attn.v_proj.weight",   dm, dm, self_attn.Wv, where, true);
     upload(f, prefix + "self_attn.v_proj.bias",     dm, 1,  self_attn.bv, where);
-    upload(f, prefix + "self_attn.out_proj.weight", dm, dm, self_attn.Wo, where);
+    upload(f, prefix + "self_attn.out_proj.weight", dm, dm, self_attn.Wo, where, true);
     upload(f, prefix + "self_attn.out_proj.bias",   dm, 1,  self_attn.bo, where);
 
     load_layernorm(f, prefix + "final_layer_norm", dm, 1e-5f,

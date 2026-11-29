@@ -348,11 +348,11 @@ struct WhisperDecoder {
     brotensor::Tensor                proj_out_weight;    // (vocab_size, d_model) — empty when tied
     bool                             proj_out_explicit = false;
 
-    // LM head transposed once at load: (d_model, vocab_size), the matmul-ready
-    // layout of the tied embed_tokens (or explicit proj_out) table. Built by
-    // load_from so forward() never re-transposes the (vocab_size, d_model)
-    // table inside the per-token decode loop.
-    brotensor::Tensor                lm_head_T;
+    // LM head as a linear weight: (vocab_size, d_model), the tied embed_tokens
+    // (or explicit proj_out) table, 16 bit on a GPU like every projection
+    // weight; lm_bias is its zero bias.
+    brotensor::Tensor                lm_head;
+    brotensor::Tensor                lm_bias;
 
     // Lazily-built captured-decode session (CUDA greedy loop); see step_begin().
     mutable std::unique_ptr<WhisperDecoderStepState> step_state;
