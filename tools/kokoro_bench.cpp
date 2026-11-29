@@ -5,12 +5,14 @@
 // time, audio seconds, and the realtime factor (audio_s / synth_s).
 //
 // Set BROSOUNDML_KOKORO_PROFILE=1 to get the per-stage breakdown printed by
-// the library on every synthesize call.
+// the library on every synthesize call. --profile N, after the timed
+// iterations, profiles N more on the GPU (brotensor/profile.h: where the
+// time goes per kernel, against the device's peaks).
 //
 // Usage:
 //   brosoundml_kokoro_bench [--model DIR] [--voice PATH] [--device auto|cpu|gpu|cuda|vulkan|metal]
 //                           [--text "..."] [--iters N] [--warmup N]
-//                           [--speed F] [--out file.wav]
+//                           [--speed F] [--out file.wav] [--profile N]
 //
 // Defaults resolve through the standard data-dir convention:
 //   BROSOUNDML_DATA_DIR env > ../brosoundml-data
@@ -24,6 +26,7 @@
 #include "brosoundml/g2p/pos_tagger.h"
 #include "brosoundml/g2p/special_cases.h"
 
+#include <brotensor/profile.h>
 #include <brotensor/runtime.h>
 #include <brotensor/tensor.h>
 
@@ -71,6 +74,7 @@ int main(int argc, char** argv) {
         "tall ancient trees.";
     int   iters  = 5;
     int   warmup = 1;
+    int   profile_iters = 0;
     float speed  = 1.0f;
 
     for (int i = 1; i < argc; ++i) {
@@ -89,10 +93,11 @@ int main(int argc, char** argv) {
         else if (a == "--lexicon")    lexicon_path = next("--lexicon");
         else if (a == "--pos-tagger") pos_path     = next("--pos-tagger");
         else if (a == "--out")        out_path     = next("--out");
+        else if (a == "--profile")    profile_iters = std::atoi(next("--profile").c_str());
         else if (a == "-h" || a == "--help") {
             std::printf("Usage: brosoundml_kokoro_bench [--model DIR] [--voice PATH] "
                         "[--device auto|cpu|gpu|cuda|vulkan|metal] [--text STR] [--iters N] [--warmup N] "
-                        "[--speed F] [--out file.wav]\n");
+                        "[--speed F] [--out file.wav] [--profile N]\n");
             return 0;
         }
         else die("unknown flag '" + a + "'");
@@ -162,6 +167,12 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,
                          "mean: %.1f ms for %.2f s audio  ->  %.2fx realtime\n",
                          mean_ms, audio_s, audio_s / (mean_ms / 1000.0));
+        }
+
+        if (profile_iters > 0) {
+            brotensor::profile_begin();
+            for (int it = 0; it < profile_iters; ++it) audio = k.synthesize(ids, voice, speed);
+            std::fprintf(stderr, "\n%s", brotensor::profile_end(profile_iters).c_str());
         }
 
         if (!out_path.empty()) {
