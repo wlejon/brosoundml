@@ -136,24 +136,24 @@ constexpr std::int32_t kNewline   = 198;      // "\n"
 struct QwenAsr::Impl {
     QwenAsrConfig  config;
     QwenAsrEncoder encoder;
-    QwenAsrDecoder decoder;
+    std::unique_ptr<brolm::hf::Model> decoder;   // read-only; streams run on States
     bt::Device     device = bt::Device::CPU;
     bool           loaded = false;
     bool           decoder_loaded = false;  // false after load_encoder()
 
-    // Shared transcribe body over a caller-supplied decode cache: the legacy
-    // single-call path hands it a stack-local cache, the session path hands it
-    // the session's cache. The cache is reset on entry (one-shot semantics), so
-    // the only thing a session buys is reuse of the API/vocabulary and a pinned
-    // concurrency guarantee — the forward touches no mutable model state.
-    QwenAsr::Transcription run_transcribe(QwenAsrDecoderCache& cache,
+    // Shared transcribe body over a caller-held decoder state: the single-call
+    // path hands it a local one, the session path the session's (kept, with
+    // its captured decode step, while it is large enough). The state is reset
+    // on entry (one-shot semantics); the forward touches no mutable model
+    // state, so sessions run concurrently.
+    QwenAsr::Transcription run_transcribe(std::unique_ptr<brolm::hf::State>& state,
                                           const AudioBuffer& audio,
                                           const QwenAsr::TranscribeOptions& opts) const;
 };
 
-// Opaque per-stream decode scratch behind QwenAsrSession.
+// Opaque per-stream decode state behind QwenAsrSession.
 struct QwenAsrSessionState {
-    QwenAsrDecoderCache cache;
+    std::unique_ptr<brolm::hf::State> state;
 };
 
 QwenAsr::QwenAsr() : impl_(std::make_unique<Impl>()) {}
@@ -208,7 +208,12 @@ void QwenAsr::load_impl_(const std::string& model_dir, bt::Device device, bool w
     SafeTensorsShardSet shards = SafeTensorsShardSet::open(model_dir);
 
     impl_->encoder.load(shards, impl_->config, device);
-    if (with_decoder) impl_->decoder.load(shards, impl_->config, device);
+    if (with_decoder) {
+        bt::DeviceScope scope(device);
+        std::vector<const brotensor::safetensors::File*> files;
+        for (const auto& f : shards.files) files.push_back(&f);
+        impl_->decoder = load_qwen_asr_decoder(files, impl_->config);
+    }
     impl_->decoder_loaded = with_decoder;
     impl_->loaded = true;
 }
@@ -220,12 +225,12 @@ QwenAsr::Transcription QwenAsr::transcribe(const AudioBuffer& audio) const {
 QwenAsr::Transcription QwenAsr::transcribe(const AudioBuffer& audio,
                                            const TranscribeOptions& opts) const {
     if (!impl_->loaded || !impl_->decoder_loaded) fail("QwenAsr::transcribe", "load() not called (or encoder only)");
-    QwenAsrDecoderCache cache;
-    return impl_->run_transcribe(cache, audio, opts);
+    std::unique_ptr<brolm::hf::State> state;
+    return impl_->run_transcribe(state, audio, opts);
 }
 
 QwenAsr::Transcription QwenAsr::Impl::run_transcribe(
-    QwenAsrDecoderCache& cache, const AudioBuffer& audio,
+    std::unique_ptr<brolm::hf::State>& state, const AudioBuffer& audio,
     const TranscribeOptions& opts) const {
     const Impl& im = *this;
     const QwenAsrConfig& cfg = im.config;
@@ -256,20 +261,30 @@ QwenAsr::Transcription QwenAsr::Impl::run_transcribe(
     // from the encoder (upstream scatters them over the <|audio_pad|>
     // positions — here those positions are a contiguous block, so the prompt
     // embedding stream is a 3-part concat).
-    bt::Tensor embeds = bt::Tensor::zeros_on(dev, P, cfg.hidden_size,
-                                             bt::Dtype::FP32);
+    const brolm::hf::Model& lm = *im.decoder;
+    bt::Tensor embeds;
     {
-        bt::Tensor pre = qtd::gather_rows(im.decoder.embed_tokens, prefix);
-        bt::Tensor suf = qtd::gather_rows(im.decoder.embed_tokens, suffix);
+        bt::Tensor pre, suf, audio_c;
+        lm.embed_tokens(prefix.data(), n_pre, pre);
+        lm.embed_tokens(suffix.data(), n_suf, suf);
+        bt::cast(audio_embeds, audio_c, pre.dtype);
         const int H = cfg.hidden_size;
+        embeds = bt::Tensor::empty_on(dev, P, H, pre.dtype);
         bt::copy_d2d(pre, 0, embeds, 0, n_pre * H);
-        bt::copy_d2d(audio_embeds, 0, embeds, n_pre * H, n_audio * H);
+        bt::copy_d2d(audio_c, 0, embeds, n_pre * H, n_audio * H);
         bt::copy_d2d(suf, 0, embeds, (n_pre + n_audio) * H, n_suf * H);
     }
 
     // ── 3. prefill + greedy decode ──
-    // One-shot: clear the caller's cache so a reused session starts clean.
-    cache.reset(im.decoder.num_layers);
+    Transcription out;
+    const int budget = opts.max_new_tokens > 0 ? opts.max_new_tokens : 1024;
+    // One-shot: a reused session's state starts clean (and keeps its
+    // captured decode step when it is large enough).
+    if (!state || state->capacity() < P + budget) {
+        state = std::make_unique<brolm::hf::State>(lm.make_state(P + budget));
+    } else {
+        lm.truncate(*state, 0);
+    }
 
     auto is_eos = [&cfg](std::int32_t id) {
         for (std::int32_t e : cfg.eos_token_ids)
@@ -277,35 +292,26 @@ QwenAsr::Transcription QwenAsr::Impl::run_transcribe(
         return false;
     };
 
-    // One greedy step: hidden -> last-row logits -> on-device argmax. The
-    // (1,1) INT32 index stays on the device for the next embedding gather;
-    // a 4-byte readback hands the id to the EOS check / output stream.
-    auto greedy_step = [&im, dev](const bt::Tensor& hidden,
-                                  bt::Tensor& idx_dev) -> std::int32_t {
-        bt::Tensor logits;
-        im.decoder.logits_last(hidden, logits);          // (1, vocab)
-        idx_dev = bt::Tensor::empty_on(dev, 1, 1, bt::Dtype::INT32);
+    // Last-row logits -> on-device argmax -> a 4-byte readback for the EOS
+    // check / output stream / the next step.
+    bt::Tensor logits;
+    bt::Tensor idx_dev = bt::Tensor::empty_on(dev, 1, 1, bt::Dtype::INT32);
+    auto argmax = [&]() -> std::int32_t {
         bt::argmax_rows(logits, idx_dev);
         const bt::Tensor host = idx_dev.to(bt::Device::CPU);
         return *static_cast<const std::int32_t*>(host.data);
     };
 
-    Transcription out;
-    const int budget = opts.max_new_tokens > 0 ? opts.max_new_tokens : 1024;
-
-    bt::Tensor hidden;
-    im.decoder.run_dev(embeds, P, &cache, hidden);
-    bt::Tensor idx_dev;
-    std::int32_t token = greedy_step(hidden, idx_dev);
+    lm.forward_embeds(*state, embeds, P, logits, nullptr, /*last_only=*/true);
+    std::int32_t token = argmax();
 
     while (static_cast<int>(out.token_ids.size()) < budget) {
         if (is_eos(token)) break;
         out.token_ids.push_back(token);
         if (opts.on_token) opts.on_token(token);
         if (opts.cancel && opts.cancel()) break;
-        bt::Tensor emb = qtd::gather_rows(im.decoder.embed_tokens, idx_dev);
-        im.decoder.run_dev(emb, 1, &cache, hidden);
-        token = greedy_step(hidden, idx_dev);
+        lm.forward_last(*state, &token, 1, logits);   // the captured step on CUDA
+        token = argmax();
     }
     return out;
 }
@@ -320,13 +326,11 @@ QwenAsrSession& QwenAsrSession::operator=(QwenAsrSession&&) noexcept = default;
 
 QwenAsrSession QwenAsr::make_session() const {
     if (!impl_->loaded || !impl_->decoder_loaded) fail("QwenAsr::make_session", "load() not called (or encoder only)");
-    QwenAsrSession s;
-    s.state_->cache.reset(impl_->decoder.num_layers);
-    return s;
+    return QwenAsrSession{};
 }
 
 void QwenAsr::reset(QwenAsrSession& session) const {
-    session.state_->cache.reset(impl_->decoder.num_layers);
+    if (session.state_->state) impl_->decoder->truncate(*session.state_->state, 0);
 }
 
 QwenAsr::Transcription QwenAsr::transcribe(QwenAsrSession& session,
@@ -338,7 +342,7 @@ QwenAsr::Transcription QwenAsr::transcribe(QwenAsrSession& session,
                                            const AudioBuffer& audio,
                                            const TranscribeOptions& opts) const {
     if (!impl_->loaded || !impl_->decoder_loaded) fail("QwenAsr::transcribe", "load() not called (or encoder only)");
-    return impl_->run_transcribe(session.state_->cache, audio, opts);
+    return impl_->run_transcribe(session.state_->state, audio, opts);
 }
 
 // ─── QwenAsrStream ──────────────────────────────────────────────────────────

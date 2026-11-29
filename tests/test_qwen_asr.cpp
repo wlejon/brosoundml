@@ -253,8 +253,8 @@ static int run() {
 
         // 3. prefill logits at the last prompt position.
         {
-            brosoundml::QwenAsrDecoder dec;
-            dec.load(f, asr.config(), dev);
+            bt::DeviceScope scope(dev);
+            const auto dec = brosoundml::load_qwen_asr_decoder({&f}, asr.config());
 
             bt::Tensor audio_emb;
             enc.forward(audio, audio_emb);
@@ -264,9 +264,10 @@ static int run() {
             const int P = static_cast<int>(fx.prompt_ids.size());
             const int H = asr.config().hidden_size;
             const int audio_id = asr.config().audio_token_id;
-            bt::DeviceScope scope(dev);
-            bt::Tensor embeds = brosoundml::qtd::gather_rows(dec.embed_tokens,
-                                                             fx.prompt_ids);
+            bt::Tensor embeds;
+            dec->embed_tokens(fx.prompt_ids.data(), P, embeds);
+            bt::Tensor audio_c;
+            bt::cast(audio_emb, audio_c, embeds.dtype);
             int audio_at = -1;
             for (int i = 0; i < P; ++i) {
                 if (fx.prompt_ids[static_cast<std::size_t>(i)] == audio_id) {
@@ -275,23 +276,25 @@ static int run() {
                 }
             }
             CHECK(audio_at >= 0, "fixture prompt contains the audio block");
-            bt::copy_d2d(audio_emb, 0, embeds, audio_at * H, fx.n_audio * H);
+            bt::copy_d2d(audio_c, 0, embeds, audio_at * H, fx.n_audio * H);
 
-            brosoundml::QwenAsrDecoderCache cache;
-            cache.reset(dec.num_layers);
-            bt::Tensor hidden, logits;
-            dec.run_dev(embeds, P, &cache, hidden);
-            dec.logits_last(hidden, logits);
+            brolm::hf::State st = dec->make_state(P);
+            bt::Tensor logits;
+            dec->forward_embeds(st, embeds, P, logits, nullptr, /*last_only=*/true);
+            if (logits.dtype != bt::Dtype::FP32) {
+                bt::Tensor l32;
+                bt::cast(logits, l32, bt::Dtype::FP32);
+                logits = std::move(l32);
+            }
 
             float max_d = 0.0f, mean_d = 0.0f;
             diff_stats(logits, fx.logits.data(), fx.logits.size(), max_d, mean_d);
             std::printf("    [%s logits] max|Δ|=%.2e  mean|Δ|=%.2e\n",
                         dev_name, max_d, mean_d);
-            // On a GPU the decoder's projections are BF16 weights and a
-            // prefill rounds its activations to BF16 for the tensor cores:
+            // On a GPU the decoder runs at FP16 (weights and activations):
             // ~3 significant digits on logits of magnitude ~20.
             const bool gpu = dev.is_gpu();
-            CHECK(max_d < (gpu ? 4e-1f : 5e-2f) && mean_d < (gpu ? 6e-2f : 1e-2f),
+            CHECK(max_d < (gpu ? 1.5e-1f : 5e-2f) && mean_d < (gpu ? 3e-2f : 1e-2f),
                   "prefill logits match upstream");
         }
 
