@@ -114,12 +114,14 @@ int main(int argc, char** argv) {
         brosoundml::Whisper model;
         model.load(model_dir, device);
 
-        // 2. Load tokenizer (vocab.json + merges.txt under the model dir).
+        // 2. Load tokenizer (vocab.json + merges.txt under the model dir, and
+        //    added_tokens.json where upstream checkpoints keep the specials).
         namespace fs = std::filesystem;
         const fs::path md = model_dir;
         const std::string vocab_path  = (md / "vocab.json").string();
         const std::string merges_path = (md / "merges.txt").string();
-        auto tok = brolm::whisper::Tokenizer::load(vocab_path, merges_path);
+        const std::string added_path  = (md / "added_tokens.json").string();
+        auto tok = brolm::whisper::Tokenizer::load(vocab_path, merges_path, added_path);
 
         // 3. Read WAV.
         brosoundml::AudioBuffer audio = brosoundml::read_wav(wav_path);
