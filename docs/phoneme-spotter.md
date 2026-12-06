@@ -97,7 +97,7 @@ anywhere.
 | `brosoundml_phoneme_test` | frame-level eval (frame accuracy, non-silence accuracy, per-class recall/precision, K×K confusion) |
 | `brosoundml_phoneme_calibrate` | open-vocab KWS false-accept / false-reject sweep on real human speech |
 
-`tools/prep_kws_corpus.py` decodes a transcribed speech corpus (LibriSpeech,
+`tools/prep_kws_corpus.js` decodes a transcribed speech corpus (LibriSpeech,
 VCTK) into the aligner's 16 kHz PCM16 + TSV-manifest form for
 `phoneme_align --manifest`.
 

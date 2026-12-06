@@ -83,7 +83,7 @@ Loaders take explicit file paths; the application or CLI tools resolve them
 using the convention: caller-supplied path > `BROSOUNDML_DATA_DIR` env var >
 `../brosoundml-data`. The library never touches the filesystem beyond the paths
 handed to it. `scripts/` holds upstream-checkpoint converters and downloaders
-(`convert-kokoro.py`, `convert-rave.py`, `download-qwen-tts.sh`, …).
+(`convert-kokoro.js`, `convert-clap.js`, `download-qwen-tts.sh`, …).
 
 ## API Conventions
 

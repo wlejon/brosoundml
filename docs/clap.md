@@ -178,7 +178,7 @@ everything above, including under `BRONZE_GC_STRESS`.
 ```
 scripts/download-clap.sh              # -> weights/clap/{config,preprocessor_config,tokenizer*}.json,
                                       #    vocab.json, merges.txt, pytorch_model.bin (776 MB)
-python scripts/convert-clap.py        # -> weights/clap/model.safetensors (FP32, 534 tensors)
+bronze run scripts/convert-clap.js    # -> weights/clap/model.safetensors (FP32, 534 tensors)
 ```
 
 The converter drops the checkpoint's non-parameter buffers (`position_ids`,
@@ -189,10 +189,9 @@ rejects a preprocessor config other than `rand_trunc` / `repeatpad`.
 
 ## Parity
 
-`tests/ref/gen_clap_fixture.py` runs `transformers.ClapModel` +
-`ClapFeatureExtractor` in float64/float32 PyTorch and writes
-`tests/fixtures/clap.bin`. `brosoundml_test_clap` checks against it on CPU and
-on CUDA when available.
+Pre-recorded reference fixtures (`tests/fixtures/clap.bin`, captured from
+`transformers.ClapModel` + `ClapFeatureExtractor` in float64/float32) are
+verified by `brosoundml_test_clap` on CPU and on CUDA when available.
 
 The clips cover each case:
 

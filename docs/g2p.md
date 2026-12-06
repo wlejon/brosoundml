@@ -56,8 +56,8 @@ into is loaded by `KokoroConfig::vocab` from the Kokoro `config.json`.
 
 ## Data-prep tools (offline)
 
-- `tools/build_pos_dataset.py` — build the POS-tagger training dataset.
-- `tools/build_lexicon.py` — pack the English lexicon binary.
+- `tools/build_pos_dataset.js` — build the POS-tagger training dataset (Bronze JS).
+- `tools/build_lexicon.js` — pack the English lexicon binary (Bronze JS).
 
 The POS tagger itself is trained in-tree by `tests/train_pos_tagger.cpp`
 (`brotensor` training ops), with `tests/eval_pos_confusion.cpp` for evaluation

@@ -13,7 +13,7 @@ Public surface: `include/brosoundml/g2p/lexicon.h` (`Lexicon`).
 
 ## Weights and data
 
-The C++ loader, the Python builder, and the unit tests live in this repo. The
+The C++ loader, the Bronze JS builder, and the unit tests live in this repo. The
 packed binary `lexicon_en_us.bin` lives in the sibling
 [`brosoundml-data`](https://huggingface.co/datasets/wlejon/brosoundml-data) repo
 under `g2p/`. brosoundml ships no fetch logic, no manifest, no network code;
@@ -171,14 +171,14 @@ deployment problem.
 
 ## Builder
 
-`tools/build_lexicon.py` is a single-file Python 3.10+ script, standard library
-only. It fetches gold + silver at the pinned commit, merges them (silver first,
+`tools/build_lexicon.js` is a single-file Bronze JS script (fetches via `curl`).
+It fetches gold + silver at the pinned commit, merges them (silver first,
 gold wins on conflict), sanitises variant entries (drops `null` / `None` /
 unknown POS keys, requires `DEFAULT`), sorts bytewise by UTF-8 key, and writes
 the bin with a two-pass key_blob/val_blob/index layout. CLI:
 
 ```sh
-python tools/build_lexicon.py --out ../brosoundml-data/g2p/lexicon_en_us.bin
+bronze run tools/build_lexicon.js -- --out ../brosoundml-data/g2p/lexicon_en_us.bin
 ```
 
 The default `--out` matches the resolution convention. The script prints a

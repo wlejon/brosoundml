@@ -20,7 +20,7 @@
 #
 # Auth: the repo is public; HF_TOKEN is honoured but not required.
 #
-# After this script, run scripts/convert-kokoro.py to produce
+# After this script, run `bronze run scripts/convert-kokoro.js` to produce
 # model.safetensors + voices/*.bin in brosoundml's expected layout.
 
 set -euo pipefail
@@ -120,4 +120,4 @@ find "$OUT_DIR" -type f | sort | while read -r p; do
 done
 
 echo
-echo "Next: run scripts/convert-kokoro.py to produce model.safetensors + voices/*.bin"
+echo "Next: run 'bronze run scripts/convert-kokoro.js' to produce model.safetensors + voices/*.bin"

@@ -4,7 +4,7 @@
 # This is a MAINTAINER tool, not a runtime/download step. The Kokoro synth
 # weights the loader needs — model.safetensors + raw-f32 voices/<name>.bin —
 # are *converted* from upstream's pickled checkpoint (hexgrad/Kokoro-82M) by
-# scripts/convert-kokoro.py and have no upstream download URL of their own. To
+# scripts/convert-kokoro.js and have no upstream download URL of their own. To
 # let packaged apps download-and-speak (e.g. broworkshop's voice-pipeline), a
 # maintainer uploads them once into a kokoro/ tree in the dataset repo; from
 # then on the app's models.js resolves them from the per-user cache.
@@ -18,15 +18,13 @@
 #   HF_TOKEN=hf_... scripts/publish-kokoro-data.sh [--src DIR] [--voice NAME]...
 #
 #   --src DIR      converted-artifacts dir (default: <repo>/weights/kokoro,
-#                  i.e. the output of convert-kokoro.py)
+#                  i.e. the output of convert-kokoro.js)
 #   --voice NAME   extra voice to publish (repeat to add more; af_heart always
 #                  included). Each must exist as <src>/voices/<NAME>.bin
 #
 # Auth + tooling: needs write access to the dataset (HF_TOKEN with write scope)
-# and the huggingface_hub CLI for the LFS upload (`pip install huggingface_hub`).
-# Unlike the download-* scripts (curl-only, no-Python by design), publishing is
-# a one-off maintainer action, so leaning on huggingface-cli for the multi-step
-# LFS protocol is the pragmatic choice.
+# and the standalone Hugging Face CLI (`hf`, installed via
+# `curl -LsSf https://hf.co/cli/install.sh | bash`) for the multi-step LFS upload.
 
 set -euo pipefail
 
@@ -49,8 +47,12 @@ if [ -z "${HF_TOKEN:-}" ]; then
     echo "error: HF_TOKEN is required (a token with write access to $DATASET)" >&2
     exit 2
 fi
-if ! command -v huggingface-cli >/dev/null 2>&1; then
-    echo "error: huggingface-cli not found — install with 'pip install huggingface_hub'" >&2
+if command -v hf >/dev/null 2>&1; then
+    HF_CLI=(hf)
+elif command -v huggingface-cli >/dev/null 2>&1; then
+    HF_CLI=(huggingface-cli)
+else
+    echo "error: hf CLI not found — install with 'curl -LsSf https://hf.co/cli/install.sh | bash'" >&2
     exit 2
 fi
 
@@ -69,7 +71,7 @@ add() {
     local local_path="$1" repo_path="$2"
     if [ ! -s "$local_path" ]; then
         echo "error: missing or empty: $local_path" >&2
-        echo "       run scripts/convert-kokoro.py first (see download-kokoro.sh)" >&2
+        echo "       run 'bronze run scripts/convert-kokoro.js' first (see download-kokoro.sh)" >&2
         exit 1
     fi
     SRCS+=("$local_path"); DSTS+=("$repo_path")
@@ -90,7 +92,7 @@ echo
 
 for i in "${!SRCS[@]}"; do
     echo "==> ${DSTS[$i]}"
-    huggingface-cli upload "$DATASET" "${SRCS[$i]}" "${DSTS[$i]}" \
+    "${HF_CLI[@]}" upload "$DATASET" "${SRCS[$i]}" "${DSTS[$i]}" \
         --repo-type dataset \
         --commit-message "Add ${DSTS[$i]} for download-and-speak"
 done

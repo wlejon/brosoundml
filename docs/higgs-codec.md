@@ -158,14 +158,13 @@ block_dilations [1,1]`.
 
 ## Validation (`tests/test_higgs_codec.cpp`)
 
-Fixture: `tests/ref/gen_higgs_codec_fixture.py` runs the reference in FP32 on
+Fixture: pre-recorded from the upstream reference in FP32 on
 CUDA (TF32 off) over the 24 kHz-resampled test clip (77 frames) and a 1 s
-chirp (25 frames) and dumps every stage (input, 16 kHz semantic input,
+chirp (25 frames), dumping every stage (input, 16 kHz semantic input,
 HuBERT mean hidden, semantic-encoder output, acoustic latent, fc output,
 codes, decoded waveform) to the gitignored `tests/fixtures/higgs_codec.bin`.
 
 ```sh
-python3 tests/ref/gen_higgs_codec_fixture.py          # rebuild the fixture
 cmake --build build --config Release --target brosoundml_test_higgs_codec
 ./build/tests/Release/brosoundml_test_higgs_codec       # or: ctest -R higgs -C Release
 ```

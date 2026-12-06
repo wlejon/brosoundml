@@ -10,7 +10,7 @@
 # two-layer projection. bro.ear.loadClap scores a clip against text prompts.
 #
 # Like NLLB, laion/larger_clap_general ships ONLY a pickled pytorch_model.bin,
-# so a conversion step is REQUIRED afterwards: scripts/convert-clap.py writes
+# so a conversion step is REQUIRED afterwards: `bronze run scripts/convert-clap.js` writes
 # model.safetensors (FP32) and validates the layout.
 #
 # Usage:
@@ -100,4 +100,4 @@ download merges.txt
 download pytorch_model.bin
 
 echo
-echo "Done. Now run: scripts/convert-clap.py   (pytorch_model.bin -> model.safetensors)"
+echo "Done. Now run: bronze run scripts/convert-clap.js   (pytorch_model.bin -> model.safetensors)"

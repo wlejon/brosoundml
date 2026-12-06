@@ -253,10 +253,9 @@ i32      codes[num_codebooks * num_frames]      ([q * num_frames + t])
 
 ## Validation (`tests/test_omnivoice.cpp`)
 
-Fixtures come from `tests/ref/gen_omnivoice_fixture.py`, which runs the
-genuine upstream implementation (pinned commit, FP32, CUDA, TF32 off) and
-records every intermediate through hooks; regenerate with
-`OMNIVOICE_SRC=<upstream checkout> python tests/ref/gen_omnivoice_fixture.py`.
+Fixtures (`tests/fixtures/omnivoice*.bin`) were captured from the upstream
+reference implementation (pinned commit, FP32, CUDA, TF32 off), recording every
+intermediate through hooks.
 The CPU pass runs only the model-free stages (A, B, F, the Part E
 preprocessing and the OVCP round trip) without loading any weights; every
 stage that runs the LM trunk or the codec (C, D, E, the model contract checks,

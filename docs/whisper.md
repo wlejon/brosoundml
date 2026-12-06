@@ -105,5 +105,5 @@ clip in 1.25 s end to end on a 4090, load included. Greedy token selection is a 
 
 - `brosoundml_transcribe` — WAV → text (also `--stream`).
 
-Weights are converted by `scripts/convert-whisper.py` and fetched by
+Weights are validated/converted by `bronze run scripts/convert-whisper.js` and fetched by
 `scripts/download-whisper.sh`.

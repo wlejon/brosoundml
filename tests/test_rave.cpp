@@ -1,12 +1,10 @@
-// RAVE v2 encode/decode numerical parity against the torch reference
-// (scripts/rave_reference.py). This is a real-weights test: it needs a converted
-// RAVE model plus the dumped fixtures, located via the BROSOUNDML_RAVE_DIR
-// environment variable. When that is unset or incomplete the test SKIPs (exit 0)
-// so the default `ctest` run stays self-contained.
+// RAVE v2 encode/decode numerical parity against pre-recorded reference
+// fixtures. This is a real-weights test: it needs a converted RAVE model
+// (config.json + model.safetensors) plus the dumped fixtures, located via the
+// BROSOUNDML_RAVE_DIR environment variable. When that is unset or incomplete
+// the test SKIPs (exit 0) so the default `ctest` run stays self-contained.
 //
-// Prepare the fixtures once (see scripts/convert-rave.py + rave_reference.py):
-//   python scripts/convert-rave.py model.ts  $DIR
-//   python scripts/rave_reference.py --dump  $DIR  $DIR
+// Run once BROSOUNDML_RAVE_DIR is populated:
 //   BROSOUNDML_RAVE_DIR=$DIR  ./brosoundml_test_rave
 
 #include "brosoundml/rave.h"

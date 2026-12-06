@@ -71,7 +71,7 @@ FRR 0.57% / FPR 1.99% on raw-level data where the peak-norm model scored
 FRR 3.57% / FPR 1.38% — and at threshold 0.95 (FRR 0.71% / FPR 1.19%) it
 dominates the old model on both axes. The same positive clip rendered at
 -3 through -40 dBFS fires at score 1.0000 at every level
-(`scripts/level_probe.py`).
+(`bronze run scripts/level_probe.js`).
 
 | Tool | Role |
 |---|---|

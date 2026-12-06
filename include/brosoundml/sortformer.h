@@ -18,7 +18,7 @@ namespace brosoundml {
 // encoder that emits, per 80 ms frame, an independent sigmoid activity
 // probability for up to four speakers, with speaker labels assigned in
 // arrival-time order. brosoundml targets the converted checkpoint —
-// `config.json` + `model.safetensors` (see scripts/convert-sortformer.py) —
+// `config.json` + `model.safetensors` (see scripts/convert-sortformer.js) —
 // not the native NeMo `.nemo` archive.
 //
 // Pipeline — the order brosoundml drives the components:

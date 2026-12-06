@@ -52,10 +52,10 @@ The upstream model ships as a native NeMo `.nemo` archive. Convert it once:
 
 ```sh
 scripts/download-sortformer.sh                       # fetch the .nemo
-scripts/convert-sortformer.py --src weights/sortformer/4spk-v2.1
+bronze run scripts/convert-sortformer.js -- --src weights/sortformer/4spk-v2.1
 ```
 
-`convert-sortformer.py` untars the `.nemo`, remaps the NeMo state-dict onto
+`convert-sortformer.js` untars the `.nemo`, remaps the NeMo state-dict onto
 brosoundml's scheme (the encoder onto the shared HF-Parakeet names, the head onto
 `transformer.*` / `sortformer.*`), and writes `config.json` + `model.safetensors`.
 
@@ -71,8 +71,6 @@ On CUDA the offline forward runs at RTF ≈ 0.04 (≈20× realtime).
 
 ## Parity
 
-`scripts/sortformer_parity.py` (offline) and `scripts/sortformer_parity_streaming.py`
-(streaming AOSC) compare the C++ output against the reference NeMo model and are
-the source of the numbers above. The synthetic `tests/test_sortformer.cpp` pins
-the loader + forward contract in CI (CPU + CUDA), with a CUDA-only real-weights
-smoke when the converted checkpoint is present.
+The synthetic `tests/test_sortformer.cpp` pins the loader + forward contract
+in CI (CPU + CUDA), with a CUDA-only real-weights smoke when the converted
+checkpoint is present.

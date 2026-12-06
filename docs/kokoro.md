@@ -121,5 +121,5 @@ additive noise. Output is intelligible but not bit-equal to upstream.
   per-iteration wall time and the realtime factor. Set
   `BROSOUNDML_KOKORO_PROFILE=1` for the library's per-stage breakdown.
 
-Weights are converted from the upstream checkpoint by `scripts/convert-kokoro.py`
+Weights are converted from the upstream checkpoint by `bronze run scripts/convert-kokoro.js`
 and fetched by `scripts/download-kokoro.sh`.

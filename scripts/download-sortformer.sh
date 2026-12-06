@@ -8,7 +8,7 @@
 # diarization model: a NEST (Fast-Conformer) encoder + an 18-layer Transformer
 # with an Arrival-Order Speaker Cache, emitting per-80ms-frame activity for up
 # to 4 speakers. The checkpoint ships as a native NeMo `.nemo` archive (a tar of
-# model_config.yaml + model_weights.ckpt); run scripts/convert-sortformer.py to
+# model_config.yaml + model_weights.ckpt); run `bronze run scripts/convert-sortformer.js` to
 # turn it into the config.json + model.safetensors brosoundml::Sortformer loads.
 #
 # Usage:
@@ -76,4 +76,4 @@ else
 fi
 
 echo
-echo "Done. Now run:  scripts/convert-sortformer.py --src $OUT_DIR"
+echo "Done. Now run:  bronze run scripts/convert-sortformer.js -- --src $OUT_DIR"

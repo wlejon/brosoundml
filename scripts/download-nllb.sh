@@ -6,7 +6,7 @@
 #
 # Unlike Whisper, facebook/nllb-200-* ships ONLY a pickled pytorch_model.bin
 # (no safetensors), so a conversion step is REQUIRED afterwards:
-# scripts/convert-nllb.py turns pytorch_model.bin into model.safetensors and
+# `bronze run scripts/convert-nllb.js` turns pytorch_model.bin into model.safetensors and
 # validates the layout against brolm's loader contract.
 #
 # Usage:
@@ -18,7 +18,7 @@
 #   --out-dir D    where to drop the files (default: <repo>/weights/nllb)
 #   --force        re-download even if a file already exists
 #
-# Files fetched (what convert-nllb.py + brolm need):
+# Files fetched (what convert-nllb.js + brolm need):
 #   config.json                  ~850 B
 #   generation_config.json       ~190 B
 #   pytorch_model.bin            ~2.46 GB (distilled-600M)
@@ -29,7 +29,7 @@
 #
 # Auth: facebook/nllb-200-* repos are public; HF_TOKEN is honoured but optional.
 #
-# After this script, run scripts/convert-nllb.py to emit model.safetensors,
+# After this script, run `bronze run scripts/convert-nllb.js` to emit model.safetensors,
 # then publish the directory to the brosoundml-data dataset repo.
 
 set -euo pipefail
@@ -119,5 +119,5 @@ find "$OUT_DIR" -maxdepth 1 -type f | sort | while read -r p; do
 done
 
 echo
-echo "Next: run scripts/convert-nllb.py to emit model.safetensors from"
+echo "Next: run 'bronze run scripts/convert-nllb.js' to emit model.safetensors from"
 echo "pytorch_model.bin (NLLB ships no safetensors), then publish the dir."

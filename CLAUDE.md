@@ -42,7 +42,7 @@ noted) and back the `bro.tts` / `bro.stt` / `bro.wake` JS bindings in bro:
   `demucs.apply.apply_model` does under sep.py. FP32 on any device, GPU by
   default; stems match the reference to ~100 dB SDR (strict FP32), 10 s of
   48 kHz audio in ~0.3 s for all four stems / ~80 ms for vocals on a 4090.
-  Weights from `tools/htdemucs_convert.py`.
+  Weights are converted to `config.json` + `model.safetensors` offline.
 - **Wake-word** — a 2D BC-ResNet (PCEN) streaming single-keyword spotter + its
   training toolchain. (The legacy 1D `bc_resnet` is retained for tests only; the
   runtime requires the 2D 'BWK2' model.)
@@ -252,7 +252,7 @@ CLI drivers, built when brosoundml is the top-level project
 - `brosoundml_wake_synth` / `_inspect` / `_train` / `_test` / `_probe` /
   `_melcmp` — the wake-word training toolchain (Kokoro-driven dataset builder,
   validator, trainer, evaluator, front-end diagnostics).
-- `build_pos_dataset.py` / `build_lexicon.py` — G2P data prep (offline).
+- `build_pos_dataset.js` / `build_lexicon.js` — G2P data prep (offline, Bronze JS).
 
 Device choice goes through `tools/tool_device.h` (`resolve_device`,
 `best_gpu`, `device_name`): `--device auto|cpu|gpu|cuda|vulkan|vk|metal`,

@@ -21,7 +21,7 @@
 #
 # Auth: openai/whisper-* repos are public; HF_TOKEN is honoured but optional.
 #
-# After this script, run scripts/convert-whisper.py to validate the layout
+# After this script, run `bronze run scripts/convert-whisper.js` to validate the layout
 # and (if needed) re-cast model.safetensors tensors to FP32 in place.
 
 set -euo pipefail
@@ -101,7 +101,7 @@ download "model.safetensors"
 # Note: HF splits Whisper's vocabulary across two files — vocab.json holds the
 # 50257 regular BPE entries, added_tokens.json holds the ~1600 special tokens
 # (<|startoftranscript|>, language codes, timestamp tokens, ...). Brolm's
-# tokenizer only reads vocab.json, so scripts/convert-whisper.py merges the
+# tokenizer only reads vocab.json, so scripts/convert-whisper.js merges the
 # added_tokens entries into vocab.json in place after this script runs.
 download "vocab.json"
 download "merges.txt"
@@ -120,5 +120,5 @@ find "$OUT_DIR" -maxdepth 1 -type f | sort | while read -r p; do
 done
 
 echo
-echo "Next: run scripts/convert-whisper.py to validate the layout"
+echo "Next: run 'bronze run scripts/convert-whisper.js' to validate the layout"
 echo "(no .pth conversion needed — HF already distributes model.safetensors)."

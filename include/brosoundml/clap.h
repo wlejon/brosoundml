@@ -122,7 +122,7 @@ public:
     Clap& operator=(const Clap&) = delete;
 
     // Load config.json + model.safetensors + tokenizer.json from `dir` (the
-    // layout scripts/download-clap.sh + convert-clap.py produce), weights on
+    // layout scripts/download-clap.sh + convert-clap.js produce), weights on
     // `device`. Throws std::runtime_error on a missing file / tensor.
     void load(const std::string& dir, brotensor::Device device);
 

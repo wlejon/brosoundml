@@ -3,9 +3,9 @@
 //
 //   1. Loader contract — a fresh HiggsCodec, config fields after load(),
 //      decode() / encode() throwing before load and on bad shapes.
-//   2. Decoder vs the reference fixture (tests/fixtures/higgs_codec.bin, made
-//      by tests/ref/gen_higgs_codec_fixture.py from transformers'
-//      HiggsAudioV2TokenizerModel in FP32 on CUDA): max |Δ| on the waveform.
+//   2. Decoder vs the reference fixture (tests/fixtures/higgs_codec.bin,
+//      captured from transformers' HiggsAudioV2TokenizerModel in FP32 on CUDA):
+//      max |Δ| on the waveform.
 //   3. Encoder vs the fixture: per-codebook exact-match rate of the RVQ codes,
 //      plus every intermediate stage (the 16 kHz semantic input, HuBERT's
 //      mean hidden state, the semantic-encoder output, the acoustic latent,
@@ -205,7 +205,7 @@ static void run_device(brotensor::Device dev, const char* dev_name, const std::s
 
     if (cases.empty()) {
         std::printf("  [%s] fixture absent — numeric checks skipped "
-                    "(python3 tests/ref/gen_higgs_codec_fixture.py)\n", dev_name);
+                    "(tests/fixtures/higgs_codec.bin not present)\n", dev_name);
         return;
     }
 

@@ -9,7 +9,7 @@
 // Loaded directly from `weights/kokoro/model.safetensors` via
 // `load_from(safetensors::File)`. The expected key prefixes match the
 // upstream PyTorch state dict (with PyTorch's `weight_norm` parameterizations
-// already fused into plain `.weight` by scripts/convert-kokoro.py).
+// already fused into plain `.weight` by scripts/convert-kokoro.js).
 //
 // Device-aware FP32: every forward routes through brotensor ops that dispatch
 // on the input tensor's device (CPU / CUDA / Metal). Each submodule expects

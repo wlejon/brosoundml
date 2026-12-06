@@ -18,8 +18,8 @@ Public surface: `include/brosoundml/rave.h`.
 
 ```
    1. Convert   the exported streaming `.ts` (the cached_conv build used by the
-                nn~/VST) -> safetensors + config.json, offline, by
-                scripts/convert-rave.py. The loader reads that layout.
+                nn~/VST) -> safetensors + config.json offline. The loader reads
+                that layout.
    2. Encode    waveform -> PQMF analysis -> variational conv encoder -> PCA
                 crop -> latent (cropped_latent_size × frames). Deterministic:
                 the posterior mean, no reparameterisation sampling.
@@ -54,6 +54,6 @@ loudness heads use `tanh` / `sigmoid` / `exp`; the optional noise branch is an
 
 ## Conversion
 
-`scripts/convert-rave.py` turns the exported streaming `.ts` model into the
-safetensors + config.json layout the loader reads; `scripts/rave_reference.py`
-is the reference harness the test validates against.
+RAVE checkpoints are loaded from the pre-converted `model.safetensors` +
+`config.json` layout (and pre-recorded reference fixtures in `$BROSOUNDML_RAVE_DIR`
+for `brosoundml_test_rave`).
