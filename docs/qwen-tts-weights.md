@@ -1,9 +1,9 @@
 # Qwen3-TTS-12Hz-0.6B-CustomVoice -- weight map
 
-Generated reference for the brosoundml build-out (the weights themselves
-are not checked in). Tensor name, shape, dtype. Source repo:
-`Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` (model.safetensors) +
-`speech_tokenizer/model.safetensors` (the bundled 12 Hz codec).
+Tensor map (name, shape, dtype) for `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`
+(`model.safetensors`) and its bundled 12 Hz codec
+(`speech_tokenizer/model.safetensors`). The weights themselves are not checked
+in.
 
 
 ## Talker model (`model.safetensors`) -- 402 tensors

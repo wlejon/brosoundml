@@ -21,13 +21,15 @@ documented in their public headers under `include/brosoundml/`:
 
 | Header | What |
 |---|---|
+| `yue2.h`, `yue2_vae.h`, `yue2_stream.h`, `yue2_endless.h` | YuE2-3B AR–NAR Mixture-of-Transformers song generation, 48 kHz stereo VAE decoder, streaming synthesis, and endless radio mode (`bro.music`) |
+| `beat.h` | Spectral- and energy-flux onset envelopes + comb beat-phase fitting (`bro.music.beat`) |
 | `htdemucs.h` | Demucs v4 `htdemucs_ft` music stem separation (drums / bass / other / vocals), one fine-tuned hybrid-transformer network per stem; `apply_model` segmenting + `torchaudio` resampling; ~100 dB SDR vs reference (CUDA) |
 | `supertonic.h` | Supertonic-3, a ~99M flow-matching multilingual TTS recomposed from its ONNX graphs as `brotensor` ops |
 | `speaker_encoder.h` | Qwen3-TTS's ECAPA-TDNN speaker encoder on its own (~18 MB) for fast voice-clone enrolment |
 | `cluster_diarizer.h` | Embedding + cosine-AHC diarization for similar voices and an unknown speaker count |
 | `word_align.h` | Word timings for a known text by forced alignment over Parakeet |
 | `listen_bus.h`, `sensor_hub.h`, `gesture_spotter.h` | The listening stack: one shared streaming front-end, model-free acoustic sensors (VAD, onset, tonality), and non-speech gesture matching |
-| `voice_agent.h` | Streaming duplex voice-agent harness coordinating the pieces above |
+| `voice_agent.h` | Streaming duplex voice-agent harness coordinating the pieces above (`bro.voiceAgent`) |
 | `decoder_lora.h` | Trainable LoRA over Kokoro's decoder style projections |
 
 ## Dependencies & Build Details
@@ -44,40 +46,46 @@ activations, codec quantization, resampling, autoregressive sampling).
 | [`bromath`](https://github.com/wlejon/bromath) | Header-only math (Vec/Quat/Mat, easing) |
 | [`broimage`](https://github.com/wlejon/broimage) | Not used directly; `brolm` needs it, so it is resolved here too |
 
-A plain clone is all it takes. Each dependency is pinned to a commit in
-`CMakeLists.txt` (`bro_dependency()`, `cmake/bro_deps.cmake`) and resolves in
+A plain clone is all it takes. Each ecosystem dependency is declared via
+`bro_dependency()` in `CMakeLists.txt` (`cmake/bro_deps.cmake`) and resolves in
 ecosystem order:
 
 1. A target that already exists (a superbuild such as `bro` added it) wins.
 2. A working tree beside this repo, `../<name>` (override with
    `-DFETCHCONTENT_SOURCE_DIR_<NAME>=<path>`).
-3. The head of its `main` branch (or the commit named by the top-level
-   project's `cmake/bro_lock.cmake`), fetched at configure.
+3. The head of its `main` branch (or the commit named by a release tag's
+   `cmake/bro_lock.cmake`), fetched at configure.
 
 The configure log reports where each dependency came from.
 [bronze](https://github.com/wlejon/bronze) and
 [brass](https://github.com/wlejon/brass) compile inside this build tree because
 `brosoundml_api` (the JavaScript binding `bro` links) binds across `bronze`'s
 C++ embed boundary and must compile against the same `bronze` as the host
-program. A standalone MSVC build also fetches SDL3 at its pinned commit so it
-builds under this tree's static CRT.
+program. Only third-party `SDL` (`SDL3-static`, fetched on standalone MSVC
+builds for static-CRT `/MT` parity) is pinned to a specific commit in
+`CMakeLists.txt`.
 
-### Platform Build Notes
+### CMake Options & Platform Build Notes
+
+| Option | Default | Effect |
+|---|---|---|
+| `BROTENSOR_WITH_CUDA` / `_METAL` / `_VULKAN` | `OFF` | Forward GPU backend selection to `brotensor` (Vulkan is the AMD path) |
+| `BROSOUNDML_ENABLE_API` | `ON` | Build `brosoundml_api` (`bronze` JS binding) |
+| `BROSOUNDML_TOOLS` | `ON` standalone | Build CLI drivers under `tools/` |
+| `BROSOUNDML_TESTS` | `ON` standalone | Build ctest suite under `tests/` |
+| `BROSOUNDML_COVERAGE` | `OFF` | Instrument build for gcov coverage (`--coverage -O0 -g`, GCC/Clang top-level only) |
+| `BROSOUNDML_INSTALL` | `OFF` | Install static lib and public headers (prefer `add_subdirectory`, no package config) |
 
 - On Windows, use the Visual Studio multi-config generator (`--config` picks
   the config); on Linux/macOS, use a separate build dir per config.
-- `BROTENSOR_WITH_CUDA`, `BROTENSOR_WITH_METAL`, and `BROTENSOR_WITH_VULKAN`
-  forward GPU backend selection to `brotensor` (Vulkan is the AMD backend and
-  becomes the default device when present).
-- `BROSOUNDML_TOOLS` and `BROSOUNDML_TESTS` default to `ON` only when
-  `brosoundml` is the top-level project.
 
 ## Data and Weights
 
 `brosoundml` ships **code only** — no trained weights, packed data, or voice
 packs are checked into this repo. Built assets (POS tagger weights, packed
-English lexicon, Kokoro voice packs, wake-word checkpoints, …) live in
-[`brosoundml-data`](https://huggingface.co/datasets/wlejon/brosoundml-data).
+English lexicon, Kokoro voice packs, wake-word and phoneme checkpoints) live in
+[`brosoundml-data`](https://huggingface.co/datasets/wlejon/brosoundml-data) and
+are fetched with `scripts/download-brosoundml-data.sh [--out-dir D] [--kokoro]`.
 
 Loaders take explicit file paths; the application or CLI tools resolve them
 using the convention: caller-supplied path > `BROSOUNDML_DATA_DIR` env var >
@@ -99,7 +107,7 @@ handed to it. `scripts/` holds upstream-checkpoint converters and downloaders
 ## CI & Versioning
 
 CI builds and tests a plain clone on Linux (GCC + Clang), Windows (MSVC), and
-macOS/arm64 at pinned dependency commits. CI has no GPU and runs the CPU
+macOS/arm64 against each sibling's `main` branch. CI has no GPU and runs the CPU
 backend only; CUDA, Vulkan, and Metal are verified on real hardware.
 
 Trained weights are not checked in, so model tests gate on checkpoints being

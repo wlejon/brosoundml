@@ -21,10 +21,10 @@ rule), `src/omnivoice_lang_map.inc` (the 646-entry language table). Weights:
 `weights/omnivoice/` — `config.json`, `tokenizer.json`, `model.safetensors`
 (F32, `llm.*` + `audio_embeddings` + `audio_heads`), `audio_tokenizer/`.
 
-Every numeric step is a brotensor op; FP32 on every backend, so CUDA reproduces
-CPU to float round-off and the fixture tests gate both. No new kernels were
-needed: the two masked-diffusion ops (`masked_diffusion_scores`,
-`masked_diffusion_commit`) and `top_k_rows` already existed.
+Every numeric step composes `brotensor` ops (including
+`masked_diffusion_scores`, `masked_diffusion_commit`, and `top_k_rows`); FP32 on
+every backend, so CUDA reproduces CPU to float round-off and the fixture tests
+gate both.
 
 ## Pipeline
 
@@ -154,18 +154,11 @@ FlashAttention-2 WMMA kernel (`flash_attention_forward`, BF16 operands, FP32
 accumulation): the RoPE'd q/k and v are cast to BF16, k/v are expanded from
 the 8 kv heads to the 16 q heads with one `gather_rows` over a fixed index
 (the fused kernel has no GQA form), and the output lands directly in the
-o_proj's BF16 input. The residual stream, norms, RoPE, the SwiGLU product,
-embeddings and the score/commit ops stay FP32.
-
-Two things were measured on the way here (RTX 4090, 250 frames, 32 steps).
-Weight-only narrowing gave no speedup (90 ms/step both ways): brotensor's
-FP32-activation `linear_forward_batched` runs the same 64x64 tiled SGEMM for
-FP32 and 16-bit weights, and at L of several hundred rows the step is
-compute-bound. With BF16 GEMMs and FP32 attention the step fell to 41 ms, of
-which Nsight showed 70% in the FP32 `flash_attention_windowed_kernel` (one
-block per query row per head, a decode-shaped kernel: ~0.54 ms per document
-per layer). Moving attention onto the fused kernel is what the rest of the
-gain comes from.
+o_proj's BF16 input. The residual stream, norms, RoPE, the SwiGLU product, embeddings, and the
+score/commit ops stay FP32. Using BF16 operands for both GEMMs and fused
+FlashAttention-2 is what unlocks the RTX 4090 speedup (~0.5 s for 10 s of
+speech); weight-only BF16 narrowing with FP32 activations or FP32 windowed
+attention remains compute-bound.
 
 On CPU, BF16 mode emulates the same rounding (GEMM inputs rounded to BF16 in
 place, FP32 dot over the BF16 weights, outputs rounded to BF16; q/k/v rounded
@@ -293,9 +286,14 @@ is unavailable — the upstream fixtures, generated on CUDA, are the oracle:
 
 Build and run:
 
-```
-cmake --build build-omni-codec --config Release --target brosoundml_test_omnivoice brosoundml_omnivoice_say
-build-omni-codec/tests/Release/brosoundml_test_omnivoice.exe
+```bash
+# Linux / macOS (Ninja)
+cmake --build build --target brosoundml_test_omnivoice brosoundml_omnivoice_say
+./build/tests/brosoundml_test_omnivoice
+
+# Windows (MSVC)
+cmake --build build --config Release --target brosoundml_test_omnivoice brosoundml_omnivoice_say
+build/tests/Release/brosoundml_test_omnivoice.exe
 ```
 
 ## CLI

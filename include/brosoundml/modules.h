@@ -82,7 +82,7 @@ struct Conv1d {
 
 // ─── LSTM (composed from matmul + sigmoid + tanh) ──────────────────────────
 //
-// brotensor has no native recurrent primitive (see CLAUDE.md), so brosoundml
+// brotensor has no native recurrent primitive (see AGENTS.md), so brosoundml
 // composes the LSTM cell from per-timestep matmul + sigmoid + tanh. Two cells
 // strung end-to-end give a bidirectional layer.
 //

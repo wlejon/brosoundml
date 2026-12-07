@@ -53,7 +53,7 @@ std::string env_or_empty(const char* name) {
     return {};
 }
 
-// Standard data-path resolution per CLAUDE.md:
+// Standard data-path resolution per AGENTS.md:
 //   caller-supplied > BROSOUNDML_DATA_DIR env > ../brosoundml-data
 std::string default_data_dir() {
     const auto env = env_or_empty("BROSOUNDML_DATA_DIR");

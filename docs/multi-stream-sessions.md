@@ -93,18 +93,18 @@ A model documents its tier:
 
 - **Serialized.** Sessions share warmed/captured state and/or the single GPU
   stream, so calls over one model must not overlap — drive them from one worker
-  or queue. `Kokoro` is here: on CUDA its LSTM cells replay a single lazily
-  captured CUDA graph whose step buffers are shared, and the GPU runs one stream
-  regardless of how many sessions exist. The captured graph is voice- and
-  length-independent, so *serial* reuse across voices is exact; only *concurrent*
-  calls would race. This is the right tier for NPC turn-taking — many bound
-  voices over one 82M weight set, speaking when scheduled — and it costs nothing
-  the hardware wouldn't already serialize.
+  or queue. `Kokoro` is here: on CUDA and Vulkan (`brotensor::graph_capture_available`)
+  its LSTM cells replay a single lazily captured GPU graph whose step buffers
+  are shared, and the GPU runs one stream regardless of how many sessions exist.
+  The captured graph is voice- and length-independent, so *serial* reuse across
+  voices is exact; only *concurrent* calls would race. This is the right tier
+  for NPC turn-taking — many bound voices over one 82M weight set, speaking when
+  scheduled — and it costs nothing the hardware wouldn't already serialize.
 
 Lifting a model from serialized to concurrent means moving its remaining shared
-mutable scratch (e.g. the per-cell CUDA-graph step buffers) into the session.
-That is a worthwhile upgrade only when the hardware can actually run the streams
-in parallel; on a single CUDA stream it buys nothing.
+mutable scratch (e.g. the per-cell captured-graph step buffers) into the
+session. That is a worthwhile upgrade only when the hardware can actually run
+the streams in parallel; on a single GPU stream it buys nothing.
 
 ## Where each model stands
 
@@ -116,53 +116,42 @@ in parallel; on a single CUDA stream it buys nothing.
 | `Whisper`        | `WhisperSession`      | Serialized  | decode KV-cache (per 30 s window)          |
 | `Parakeet`       | `ParakeetSession`     | Concurrent  | TDT prediction-net LSTM (h, c)             |
 | `QwenAsr`        | `QwenAsrSession`      | Concurrent  | Qwen3 decoder KV-cache (per clip)          |
+| `Sortformer`     | `SortformerSession`   | Serialized  | Arrival-Order Speaker Cache (AOSC) + FIFO queue |
 | `Rave`           | — (none needed)       | Concurrent  | none — stateless, see below                |
 | `QwenTts`        | `QwenTtsSession`      | Serialized  | Talker decode session + CodePredictor frame graph (per voice) |
 
 `Whisper` sits at the serialized tier for the same reason as `Kokoro`: its
-decoder replays a single lazily-captured CUDA step graph whose buffers are shared
-across sessions (re-keyed to each session's cache on switch), so calls must not
-overlap on one model. `Parakeet` reaches the concurrent tier — it has no captured
-step graph and no `Impl`-resident cache, so once the prediction state lives in the
-session nothing mutable is shared and sessions are fully independent.
+decoder replays a lazily-captured GPU step graph (CUDA and Vulkan) whose buffers
+are shared across sessions (re-keyed to each session's cache on switch), so
+calls must not overlap on one model. `Parakeet` reaches the concurrent tier —
+it has no captured step graph and no `Impl`-resident cache, so sessions are
+fully independent.
 
-`QwenAsr` is concurrent too: its `transcribe()` already allocates the Qwen3
-decoder KV-cache per call (it never lived on `Impl`), the AuT encoder is a
-stateless one-shot forward, and the decoder holds no captured graph. The session
-just moves that per-call cache into caller-owned scratch so the convention and the
-concurrency guarantee are explicit — `make_session()` / `transcribe(session, …)`
-mirror the other models, and the test pins two interleaved sessions to the
-single-call token stream.
+`Sortformer` is serialized: each `SortformerSession` owns its own Arrival-Order
+Speaker Cache and FIFO queue (so streams never cross-talk), while the streaming
+forward re-runs the encoder over `[spkcache | fifo | chunk]` on the shared GPU
+stream.
+
+`QwenAsr` is concurrent: its AuT encoder is a stateless one-shot forward, the
+decoder holds no captured graph, and `QwenAsrSession` owns the per-stream Qwen3
+decoder KV-cache.
 
 `Rave` needs **no session type at all**: `encode()`/`decode()` are `const` and
 fully stateless — there is no KV-cache, no captured graph, and no RNG on `Impl`
 (the stochastic noise/latent-pad branches take their randomness from the caller's
 `RaveDecodeOptions`, so they are deterministic given the options). N threads can
-already call `decode()` on one shared `Rave` with zero cross-talk. Manufacturing
-an empty `RaveSession` would only add ceremony, so the convention is satisfied by
-declaring the tier and skipping the struct.
+call `decode()` on one shared `Rave` with zero cross-talk.
 
-`QwenTts` is sessioned at the **serialized** tier — the Whisper move at larger
-scale. Its two per-stream captured graphs (the Talker decode session: fixed-cap
-KV + captured step; and the CodePredictor's whole-frame greedy graph), each with
-device pointers baked at capture, were `mutable` members on the shared model
-structs. They now live in a `QwenTtsGenState` (a pair of custom-deleter
-unique_ptrs, so the bundle is destructible across translation units without the
-opaque state types being complete there), threaded through `generate_codes` and
-`Talker::decode_{begin,prefill,step}` / `CodePredictor::predict_dev`. The public
-`QwenTtsSession` is a pImpl over one `QwenTtsGenState`; `make_session()` plus the
-`synthesize(session, …)` / `synthesize_clone(session, …)` /
-`synthesize_with_xvector(session, …)` overloads drive it. Two gen-states over one
-shared model produce bit-identical code streams interleaved (CPU + CUDA), and the
-bench holds the pre-session `synthesize()` RT — the compute graph is unchanged.
+`QwenTts` is sessioned at the **serialized** tier. Its two per-stream captured
+GPU graphs (the Talker decode session with fixed-cap KV + captured step, and the
+CodePredictor whole-frame greedy graph, active on CUDA and Vulkan) live in
+`QwenTtsGenState` behind the pImpl `QwenTtsSession`, driven via `make_session()`
+and the `synthesize(session, …)` / `synthesize_clone(session, …)` /
+`synthesize_with_xvector(session, …)` overloads. Two sessions interleaved over
+one shared model produce bit-identical code streams (CPU + GPU).
 
-It is serialized because the captured graphs and the single GPU stream are shared
-the moment two sessions run *concurrently*; *serial* reuse across voices is exact
-(same-shape graph replays per voice), which is the NPC-turn-taking / bulk-offline
-shape Qwen is used in. The streaming twins (`synthesize_stream*`) are realtime
-single-consumer wrappers and stay on the model's built-in session; they are not
-sessioned because Qwen is not the realtime speaker (Kokoro is) — multi-voice Qwen
-is the non-streaming bulk path.
-
-That clears the last holdout: every model now declares a tier, and a sessioned
-one names its `Session` type.
+It is serialized because the captured graphs and the single GPU stream serialize
+concurrent calls; *serial* reuse across voices is exact (same-shape graph
+replays per voice), matching NPC turn-taking and bulk offline synthesis. The
+streaming overloads (`synthesize_stream*`) are single-consumer wrappers over the
+model's built-in session.

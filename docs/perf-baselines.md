@@ -1,10 +1,9 @@
 # Performance baselines
 
-Reference numbers captured before the QwenTts session work, so sessioning a model
-can be proven not to regress its forward path. The session API moves per-stream
-scratch into a caller-owned `Session` but does not touch the compute graph, so a
-sessioned model must reproduce these to within run-to-run noise (and bit-exact
-where a test already pins it).
+Reference throughput figures for `brosoundml`'s synthesis pipelines, captured
+with the benchmark tools under `tools/`. Multi-stream session calls execute the
+same compute graph as single-stream calls and hold these figures within
+run-to-run noise.
 
 **Hardware:** NVIDIA GeForce RTX 4090 (24 GB), Windows, Release build, brotensor
 CUDA backend. Each figure is the best (min) wall time over the bench's warmed
@@ -45,6 +44,6 @@ Notes:
 - BF16 is byte-identical to FP32 on the discrete code stream (the checkpoint is
   natively BF16); it only changes the AR-loop weight bandwidth, hence the
   synthesize() speedup with no codec change.
-- The per-frame Talker/CodePredictor step time (the figure the AR-loop
-  engineering targeted) is captured separately by the profiling paths; the
-  end-to-end `synthesize()` RT above is the consumer-visible number to hold.
+- Per-frame Talker/CodePredictor step timings are captured separately by the
+  profiling paths; the end-to-end `synthesize()` RT above is the
+  consumer-visible baseline.

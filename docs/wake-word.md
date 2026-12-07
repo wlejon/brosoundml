@@ -16,17 +16,13 @@ Public surface: `include/brosoundml/wake.h` (the `WakeWord` detector — front-e
 + model + policy), `include/brosoundml/bc_resnet2d.h` (the shipped 2D BC-ResNet
 model: forward, streaming, `train_step`), `include/brosoundml/mel.h` (the shared
 log-mel/PCEN front-end), `include/brosoundml/wake_data.h` (the training-dataset
-binary format). `include/brosoundml/bc_resnet.h` is the earlier 1D variant (mel
-bins as conv channels) — retained for its tests, but **not** the runtime model.
+binary format).
 
 ## Model — 2D BC-ResNet on PCEN features
 
-The shipped detector is a genuine 2D Broadcasted-Residual network (Kim et al.,
-Interspeech 2021), the microphone-robust replacement for the 1D model. The 1D
-model used the 40 mel bins as conv *channels* and convolved over time only, so
-it baked the TTS training spectral envelope into its first layer and collapsed
-on real microphones. `WakeWord::load()` therefore **rejects** the legacy 1D
-checkpoint (`'BWAK'`) and requires the 2D model (`'BWK2'`).
+The detector is a 2D Broadcasted-Residual network (Kim et al., Interspeech 2021)
+using the `'BWK2'` checkpoint format (`WakeWord::load()` requires `'BWK2'` and
+rejects unsupported formats).
 
 - **Front-end.** A **PCEN** mel front-end (per-channel energy normalization that
   cancels mic/channel spectral tilt), not plain log-mel — the runtime front-end
@@ -62,15 +58,12 @@ The full Kokoro-driven training toolchain lives in `tools/`:
 **AGC-free recipe.** Every dataset clip is written at a random presentation
 level (peak uniform in dB over [-45, -3], `brosoundml::random_level`, drawn
 after the channel sim's level-sensitive DRC and the SNR mix) — never at a
-fixed normalized peak. The model must therefore be level-invariant, which is
-what lets `WakeWord` consume the listen bus's raw (no-AGC) stream; PCEN
-carries the static-gain cancellation, the level draw covers the quiet regime
-where PCEN's normalization fades toward `pcen_eps`. Measured (streaming
-detector, threshold 0.55, 46.5k clips): the raw-level model scores
-FRR 0.57% / FPR 1.99% on raw-level data where the peak-norm model scored
-FRR 3.57% / FPR 1.38% — and at threshold 0.95 (FRR 0.71% / FPR 1.19%) it
-dominates the old model on both axes. The same positive clip rendered at
--3 through -40 dBFS fires at score 1.0000 at every level
+fixed normalized peak. The model is therefore level-invariant and consumes the
+listen bus's raw (no-AGC) stream directly; PCEN cancels static gain while the
+level draw covers the quiet regime where PCEN's normalization fades toward
+`pcen_eps`. Measured on 46.5k streaming clips: FRR 0.57% / FPR 1.99% at
+threshold 0.55, and FRR 0.71% / FPR 1.19% at threshold 0.95; a positive clip
+rendered across -3 to -40 dBFS fires at score 1.0000 at every level
 (`bronze run scripts/level_probe.js`).
 
 | Tool | Role |

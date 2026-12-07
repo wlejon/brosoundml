@@ -80,17 +80,15 @@ folded at load: `w[o,i,k] = g[k] · v[o,i,k] / ‖v[:,:,k]‖`.
 ### 24 -> 16 kHz resample
 
 The reference resamples with `torchaudio.functional.resample` (windowed sinc,
-`sinc_interp_hann`, `lowpass_filter_width 6`, `rolloff 0.99`). Measured with
-brotensor's linear `resample1d_forward` in its place, HuBERT's codes move:
-codebook-0 agreement 98.7% and total 93.3% on the 3 s test clip (100% / 99%
-on a 1 s chirp), with the 16 kHz signal off by up to 5.5e-2 (peak 0.32) — more
-than the ~1% budget. torchaudio's resample *is* a strided conv1d (one output
-channel per output phase, stride = the gcd-reduced input rate, kernel
-`2·width + orig` taps), so `hcodec::SincResampler` composes it from `pad1d`
-+ `conv1d` + the NCL -> SEQ transpose (which interleaves the phases), with
-the kernel built host-side once at load. It matches torchaudio to 2.4e-7 and
-every codebook then agrees 100%. The same resampler converts `encode()`'s
-input to 24 kHz.
+`sinc_interp_hann`, `lowpass_filter_width 6`, `rolloff 0.99`), which is
+sensitive enough that linear interpolation shifts HuBERT codebook assignments
+(only ~93.3% agreement on a 3 s speech clip). Because `torchaudio`'s windowed
+sinc resample is a strided `conv1d` (one output channel per output phase, stride
+= the gcd-reduced input rate, kernel `2·width + orig` taps),
+`hcodec::SincResampler` composes it from `pad1d` + `conv1d` + NCL → SEQ
+transpose (interleaving the phases) with the kernel built host-side once at
+load. It matches `torchaudio` to 2.4e-7 with 100% agreement across all 8
+codebooks. The same resampler converts `encode()`'s input to 24 kHz.
 
 ## Tensor map (`audio_tokenizer/model.safetensors`)
 
@@ -165,8 +163,13 @@ HuBERT mean hidden, semantic-encoder output, acoustic latent, fc output,
 codes, decoded waveform) to the gitignored `tests/fixtures/higgs_codec.bin`.
 
 ```sh
+# Linux / macOS (Ninja)
+cmake --build build --target brosoundml_test_higgs_codec
+./build/tests/brosoundml_test_higgs_codec               # or: ctest --test-dir build -R higgs
+
+# Windows (MSVC)
 cmake --build build --config Release --target brosoundml_test_higgs_codec
-./build/tests/Release/brosoundml_test_higgs_codec       # or: ctest -R higgs -C Release
+build/tests/Release/brosoundml_test_higgs_codec.exe     # or: ctest --test-dir build -R higgs -C Release
 ```
 
 Measured (CPU / CUDA, both cases):

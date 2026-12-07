@@ -235,9 +235,11 @@ the sync call.
 | CUDA (RTX-class) | ~48 ms (first call 80-340 ms) |
 | CPU | ~8.8 s |
 
-brotensor's CPU backend is scalar and single-threaded, `linear` included, so
-the CPU path is for parity and GPU-less machines. The binding defaults to the
-GPU. A long clip in `mean` mode costs one audio-tower pass per 10 s window.
+Even with `brotensor`'s multithreaded CPU backend (thread pool, AVX2+FMA, and
+Brass CPU JIT), HTSAT's large 2D convolutions and window attention are much
+faster on GPU, so the CPU path is mainly for parity and GPU-less machines. The
+binding defaults to the GPU. A long clip in `mean` mode costs one audio-tower
+pass per 10 s window.
 
 ## brotensor op coverage
 
