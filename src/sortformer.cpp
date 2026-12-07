@@ -329,10 +329,6 @@ void Sortformer::load(const std::string& model_dir, bt::Device device) {
     impl_->loaded = true;
 }
 
-Sortformer::Diarization Sortformer::diarize(const AudioBuffer& audio) const {
-    return impl_->diarize(audio);
-}
-
 const SortformerConfig& Sortformer::config() const { return impl_->config; }
 bool Sortformer::loaded() const { return impl_->loaded; }
 
@@ -750,6 +746,28 @@ Sortformer::Diarization Sortformer::feed(SortformerSession& session,
     st.pcm.clear();
     int frames = 0;
     const std::vector<float> mel = impl_->encoder.log_mel(buf, frames);
+    return impl_->run_streaming(st, mel, frames);
+}
+
+// The offline pass attends over the whole clip at once, (T x T) per head: an
+// hour is ~45k frames, past what an index holds (brotensor threw "resize:
+// negative dimension" on a 70-minute recording) and far past memory before
+// that. A clip longer than kOfflineMaxSeconds runs the streaming loop instead,
+// whose speaker cache keeps who is who across the chunks.
+static constexpr double kOfflineMaxSeconds = 600.0;
+
+Sortformer::Diarization Sortformer::diarize(const AudioBuffer& audio) const {
+    const double seconds = audio.sample_rate > 0
+        ? static_cast<double>(audio.samples.size()) / audio.sample_rate : 0.0;
+    if (seconds <= kOfflineMaxSeconds) return impl_->diarize(audio);
+    if (!impl_->loaded)
+        fail("Sortformer::diarize", "no model loaded; call Sortformer::load() first");
+    if (audio.sample_rate != impl_->config.sample_rate)
+        fail("Sortformer::diarize", "audio.sample_rate must be 16000 Hz");
+    bt::DeviceScope scope(impl_->device);
+    SortformerSessionState st;
+    int frames = 0;
+    const std::vector<float> mel = impl_->encoder.log_mel(audio, frames);
     return impl_->run_streaming(st, mel, frames);
 }
 

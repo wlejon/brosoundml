@@ -130,7 +130,9 @@ public:
 
     // Offline diarization: run the whole clip through the encoder + transformer
     // head in one pass (the NeMo non-streaming forward_infer path). 16 kHz mono
-    // PCM in; a (T, num_spks) probability matrix out. Throws on misuse.
+    // PCM in; a (T, num_spks) probability matrix out. Throws on misuse. A clip
+    // over ten minutes runs the streaming loop over all of it instead (the
+    // offline attention is T x T), so an hour-long recording diarizes too.
     Diarization diarize(const AudioBuffer& audio) const;
 
     // ── Streaming session API (load-once weights, N diarization sessions) ────
