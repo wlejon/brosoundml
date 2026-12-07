@@ -54,6 +54,9 @@ Value qwenAsrTranscribe(Value modelVal, HostQwenAsrModel* model, HostQwenAsrSess
     std::string err;
     if (!readAudioBuffer(argAt(args, 0), job->audio, err, job->model->config().sample_rate))
         return ev::throwTypeError(pre + err);
+    // A clip at any rate, as Parakeet takes one (a 44.1 kHz decode, a 24 kHz take).
+    if (job->audio.sample_rate != job->model->config().sample_rate)
+        job->audio = brosoundml::resample(job->audio, job->model->config().sample_rate);
 
     ev::Persistent optsRoot(isObjectArg(args, 1) ? args[1] : ev::undefined());
     getIntOpt(optsRoot.get(), "maxNewTokens", job->maxNew);
@@ -157,9 +160,11 @@ void decorateQwenAsrModel(ObjectBuilder& b) {
         if (!w) return ev::throwTypeError("transcribe: not a QwenAsrModel");
         return qwenAsrTranscribe(self, w, nullptr, a, "transcribe");
     });
-    // encode(audio) -> { latents, frames, latentDim, latentHz }: the encoder +
-    // projector only, synchronous (one clip is a single encoder pass).
-    b.def("encode", 1, [](Value self, std::span<const Value> a) -> Value {
+    // encode(audio[, { layer }]) -> { latents, frames, latentDim, latentHz }:
+    // the encoder + projector only, synchronous (one clip is a single encoder
+    // pass). `layer` taps the encoder after that many transformer layers
+    // instead (QwenAsr::encode), latentDim then the encoder's width.
+    b.def("encode", 2, [](Value self, std::span<const Value> a) -> Value {
         auto* w = modelSelf(self);
         if (!w) return ev::throwTypeError("encode: not a QwenAsrModel");
         if (!w->model || !w->model->loaded()) return ev::throwError("encode: model is not loaded");
@@ -168,12 +173,26 @@ void decorateQwenAsrModel(ObjectBuilder& b) {
         std::string err;
         if (!readAudioBuffer(argAt(a, 0), audio, err, w->model->config().sample_rate))
             return ev::throwTypeError("encode: " + err);
+        if (audio.sample_rate != w->model->config().sample_rate)
+            audio = brosoundml::resample(audio, w->model->config().sample_rate);
+        int layer = -1;
+        if (hasArg(a, 1) && ev::isObject(argAt(a, 1))) {
+            const Value lv = ev::getProperty(argAt(a, 1), "layer");
+            if (ev::isNumber(lv)) {
+                layer = static_cast<int>(ev::toDouble(lv));
+                if (layer < 0 || layer > w->model->config().encoder_layers)
+                    return ev::throwRangeError("encode: layer must be 0.." +
+                                               std::to_string(w->model->config().encoder_layers));
+            }
+        }
         if (w->busy.isBusy()) return ev::throwError("encode: an operation is already in flight on this model");
         try {
             brotensor::DeviceScope scope(w->device);
             std::vector<float> rows;
-            const int frames = w->model->encode_to_host(audio, rows);
-            return makeLatentResult(rows, frames, w->model->config());
+            const int frames = w->model->encode_to_host(audio, rows, layer);
+            brosoundml::QwenAsrConfig cfg = w->model->config();
+            if (layer >= 0) cfg.latent_dim = cfg.d_model;
+            return makeLatentResult(rows, frames, cfg);
         } catch (const std::exception& e) {
             return ev::throwError(std::string("encode: ") + e.what());
         }

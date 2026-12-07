@@ -291,7 +291,7 @@ std::vector<float> QwenAsrEncoder::log_mel(const AudioBuffer& audio,
     return out;
 }
 
-void QwenAsrEncoder::forward(const AudioBuffer& audio, bt::Tensor& out) const {
+void QwenAsrEncoder::forward(const AudioBuffer& audio, bt::Tensor& out, int layers_run) const {
     const bt::Device dev = proj2_w.device;
     bt::DeviceScope scope(dev);
 
@@ -414,7 +414,10 @@ void QwenAsrEncoder::forward(const AudioBuffer& audio, bt::Tensor& out) const {
     };
     const int head_dim = d_model / num_heads;
     constexpr float kLnEps = 1e-5f;   // nn.LayerNorm default
-    for (const QwenAsrEncoderLayer& el : layers) {
+    const int stop = layers_run < 0 ? static_cast<int>(layers.size())
+                                    : std::min(layers_run, static_cast<int>(layers.size()));
+    for (int li = 0; li < stop; ++li) {
+        const QwenAsrEncoderLayer& el = layers[static_cast<std::size_t>(li)];
         bt::Tensor normed;
         bt::layernorm_forward_inference_batched(valid, el.ln1_w, el.ln1_b,
                                                 normed, kLnEps);
@@ -434,6 +437,14 @@ void QwenAsrEncoder::forward(const AudioBuffer& audio, bt::Tensor& out) const {
         bt::Tensor h1;
         lin(el.fc1_w, el.fc1_b, n2, true, h1);
         lin_residual(el.fc2_w, el.fc2_b, h1, valid);
+    }
+
+    // A tap inside the stack: the residual stream as it stands (a view into
+    // hs, so copied out).
+    if (layers_run >= 0) {
+        if (half) bt::cast(valid, out, bt::Dtype::FP32);
+        else out = valid.clone();
+        return;
     }
 
     // ── final norm + projector into the decoder width ──

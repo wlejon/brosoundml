@@ -89,7 +89,12 @@ struct QwenAsrEncoder {
     // device. n_audio_tokens = 13 per full 100-frame chunk plus the conv
     // length of the partial tail chunk (upstream zero-pads the tail to the
     // batch max before the conv and masks the dead tokens after).
-    void forward(const AudioBuffer& audio, brotensor::Tensor& out) const;
+    //
+    // `layers_run` >= 0 stops after that many transformer layers and returns
+    // the residual stream there instead, (n_audio_tokens, d_model) FP32: no
+    // final norm, no projector. The projector is shaped toward the decoder's
+    // text; a layer inside the stack still carries how a thing was said.
+    void forward(const AudioBuffer& audio, brotensor::Tensor& out, int layers_run = -1) const;
 };
 
 }  // namespace brosoundml

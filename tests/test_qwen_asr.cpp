@@ -237,6 +237,25 @@ static int run() {
                 CHECK(max_d == 0.0f, "encode() bit-matches the encoder forward");
             }
 
+            // A layer tap: the residual stream inside the stack, one row per
+            // audio token at the encoder's own width, and not the projector's.
+            {
+                const int L = asr.config().encoder_layers;
+                bt::Tensor mid = asr.encode(audio, L / 2);
+                bt::Tensor last = asr.encode(audio, L);
+                CHECK(mid.rows == fx.n_audio && mid.cols == asr.config().d_model,
+                      "encode(audio, layer) shape == (n_audio, d_model)");
+                CHECK(last.rows == fx.n_audio && last.cols == asr.config().d_model,
+                      "encode(audio, encoder_layers) shape == (n_audio, d_model)");
+                if (mid.rows == last.rows && mid.cols == last.cols) {
+                    bt::Tensor last_host = (last.device == bt::Device::CPU)
+                                               ? last : last.to(bt::Device::CPU);
+                    float max_d = 0.0f, mean_d = 0.0f;
+                    diff_stats(mid, last_host.host_f32(), last_host.size(), max_d, mean_d);
+                    CHECK(max_d > 0.0f, "a mid-stack tap differs from the last layer's");
+                }
+            }
+
             // Host-copy accessor returns the same rows on the host.
             std::vector<float> host;
             const int T = asr.encode_to_host(audio, host);

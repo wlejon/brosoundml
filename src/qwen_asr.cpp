@@ -164,18 +164,18 @@ QwenAsr& QwenAsr::operator=(QwenAsr&&) noexcept = default;
 const QwenAsrConfig& QwenAsr::config() const { return impl_->config; }
 bool QwenAsr::loaded() const { return impl_->loaded; }
 
-bt::Tensor QwenAsr::encode(const AudioBuffer& audio) const {
+bt::Tensor QwenAsr::encode(const AudioBuffer& audio, int layer) const {
     const std::string where = "QwenAsr::encode";
     if (!impl_->loaded) fail(where, "load() not called");
     bt::DeviceScope scope(impl_->device);
     bt::Tensor latents;
-    impl_->encoder.forward(audio, latents);   // (T, latent_dim) on the model device
+    impl_->encoder.forward(audio, latents, layer);   // (T, latent_dim) on the model device
     return latents;
 }
 
 int QwenAsr::encode_to_host(const AudioBuffer& audio,
-                            std::vector<float>& out) const {
-    const bt::Tensor latents = encode(audio);
+                            std::vector<float>& out, int layer) const {
+    const bt::Tensor latents = encode(audio, layer);
     const int T = latents.rows;
     out.resize(static_cast<std::size_t>(T) * latents.cols);
     qtd::to_host(latents, out.data());

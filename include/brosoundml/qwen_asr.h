@@ -217,14 +217,20 @@ public:
     // block — transcribe() calls encode() internally, so there is one encoder
     // path, not two. Throws before load() or on the same audio errors as
     // transcribe(). Same sample-rate / minimum-length contract.
-    brotensor::Tensor encode(const AudioBuffer& audio) const;
+    //
+    // `layer` >= 0 taps the encoder after that many of its transformer layers
+    // (0..config().encoder_layers) instead: the residual stream there, (T,
+    // config().d_model), with no final norm or projector. The projector is
+    // shaped toward the decoder's text; inside the stack the latents still
+    // carry how a thing was said (tone, emotion).
+    brotensor::Tensor encode(const AudioBuffer& audio, int layer = -1) const;
 
     // Host-copy latent tap: same latents as encode(), copied into `out` as a
     // row-major (T, latent_dim) FP32 buffer (resized to T*latent_dim) on the
     // host regardless of the model device, and T returned. A bridge harness
     // that drives a decoder on a different device/library (e.g. brolm) needs
     // the latents on the host before re-uploading them to its own device.
-    int encode_to_host(const AudioBuffer& audio, std::vector<float>& out) const;
+    int encode_to_host(const AudioBuffer& audio, std::vector<float>& out, int layer = -1) const;
 
     const QwenAsrConfig& config() const;
     bool loaded() const;
