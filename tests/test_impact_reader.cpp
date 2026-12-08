@@ -4,7 +4,8 @@
 // input standardisation giving broaudio's plain-C++ reader the same numbers;
 // and each feature-space perturbation (noise floor, spectral tilt, a later
 // onset) against the same perturbation done to a simulated drop's audio and
-// measured with impactFeatures(). No weights or banks needed.
+// measured with impactFeatures(); a clean and a heard bank split together,
+// a heard row's level never trusted. No weights or banks needed.
 
 #include "impact_reader_data.h"
 #include "impact_reader_net.h"
@@ -308,6 +309,32 @@ void testAugmentationAgainstAudio() {
     }
 }
 
+// A clean bank and its heard bank split together: the same share of each, the
+// heard flag kept, and a heard row's level never trusted (nor counted in the
+// level's standardisation).
+void testHeardSplit() {
+    const int L = labelCount();
+    auto make = [&](int n, bool heard, float level) {
+        Dataset d;
+        d.n = n;
+        d.grid.assign(static_cast<size_t>(n) * kCells, -40.0f);
+        d.level.assign(static_cast<size_t>(n), level);
+        d.labels.assign(static_cast<size_t>(n) * L, 0.0f);
+        d.valid.assign(static_cast<size_t>(n) * L, 1);
+        d.heard.assign(static_cast<size_t>(n), heard ? 1 : 0);
+        return d;
+    };
+    const std::vector<Dataset> parts = {make(20, false, 10.0f), make(60, true, -50.0f)};
+    const Dataset head = shareOf(parts, 0, 0.75), tail = shareOf(parts, 0.75, 1);
+    CHECK(head.n == 15 + 45 && tail.n == 5 + 15, "shareOf takes the same share of each bank");
+    CHECK(!head.heard[14] && head.heard[15] && tail.heard[19], "shareOf keeps the heard flag");
+    CHECK(levelUsable(head, 0, true) && !levelUsable(head, 15, true) && !levelUsable(head, 0, false),
+          "a heard row's level is never trusted");
+    CHECK(std::fabs(inputNorm(head).mean[kCells] - 10.0f) < 1e-4, "the level's standardisation skips heard rows");
+    CHECK(strideRows(head, 6).n == 6 && strideRows(head, 6).heard[0] == 0 && strideRows(head, 6).heard[5] == 1,
+          "strideRows spreads over every bank");
+}
+
 } // namespace
 
 int main() {
@@ -315,6 +342,7 @@ int main() {
     testNllGradient();
     testNetGradientAndExport();
     testAugmentationAgainstAudio();
+    testHeardSplit();
     bt::shutdown();
     if (failures) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

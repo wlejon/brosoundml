@@ -56,17 +56,28 @@ ref::ImpactFeatures featuresOf(const std::vector<float>& pcm, int rate) {
     return ref::impactFeatures(pcm.data(), pcm.size(), rate);
 }
 
-// Sounds to check the misfit against: drops and things no drop makes.
+// Sounds to check the misfit against: drops, drops heard through listening
+// chains, drops with a bounce or clipped, and things no drop makes.
 void probes(const ref::ImpactReader& r) {
     std::vector<std::pair<std::string, std::vector<float>>> clips;
     const int rate = 48000;
     ref::BankPrior prior;
+    std::vector<std::pair<std::string, std::vector<float>>> heard;
     for (int i = 0; i < 4; ++i) {
         ref::SphereDrop d;
         float labels[ref::kLabelCount];
         ref::ImpactReference out;
         if (!ref::drawDrop(prior, 99991, i, d, labels) || !ref::sphereDrop(d, out)) continue;
         clips.push_back({"drop " + std::to_string(i), out.pressure});
+        const ref::HeardChain chain = ref::drawChain(ref::ChainPrior{}, 99991, i);
+        std::vector<float> pcm = ref::hear(chain, out.pressure.data(), out.pressure.size(), out.sampleRate);
+        if (chain.outputRate != rate) {
+            broaudio::ear::Clip c;
+            c.samples = std::move(pcm);
+            c.sampleRate = chain.outputRate;
+            pcm = broaudio::ear::resampled(c, rate).samples;
+        }
+        heard.push_back({"drop " + std::to_string(i) + " heard through a chain", std::move(pcm)});
         std::vector<float> two = out.pressure;
         two.resize(two.size() + rate / 4, 0.0f);
         const size_t lag = static_cast<size_t>(0.12 * rate);
@@ -78,6 +89,7 @@ void probes(const ref::ImpactReader& r) {
         for (float& s : clipped) s = std::clamp(s, -0.05f * peak, 0.05f * peak);
         clips.push_back({"drop " + std::to_string(i) + " hard-clipped 26 dB", clipped});
     }
+    for (auto& h : heard) clips.push_back(std::move(h));
     std::mt19937_64 g(5);
     std::normal_distribution<float> n(0.0f, 0.1f);
     std::vector<float> noise(static_cast<size_t>(0.4 * rate));
@@ -138,6 +150,22 @@ int cmdEval(int argc, char** argv) {
         printTable((std::string(name) + ", level trusted, the other labels").c_str(), score(nn1, q), score(net1, q),
                    false);
         printDeciles(name, net0.misfit);
+        std::fflush(stdout);
+    }
+    if (const char* heardPath = opt(argc, argv, "--heard", nullptr)) {
+        // Drops heard through listening chains: their level is never trusted.
+        Dataset heard;
+        if (!loadDataset(heardPath, heard, &err)) {
+            std::fprintf(stderr, "%s\n", err.c_str());
+            return 1;
+        }
+        const Dataset q = sliceDataset(heard, heard.n / 2, std::min(heard.n, heard.n / 2 + queries));
+        const std::vector<char> untrusted(static_cast<size_t>(q.n), 0);
+        const Estimates nn = predictNearest(bank, q, k, 0, threads);
+        const Estimates net = predictReader(r, q, untrusted, threads);
+        printTable(("held-out drops heard through listening chains (" + std::to_string(q.n) + "), level not trusted").c_str(),
+                   score(nn, q), score(net, q), false);
+        printDeciles("held-out heard drops", net.misfit);
         std::fflush(stdout);
     }
     probes(r);

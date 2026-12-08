@@ -9,13 +9,15 @@
 //       [--warmup-epochs 2] [--val-share 0.05] [--seed 1] [--threads 8] [--half] [--device auto]
 //   brosoundml_impact_reader calibrate <reader> <train.bank> <heldout.bank> [--threads 8]
 //   brosoundml_impact_reader eval <reader> <train.bank> <heldout.bank> [--queries 10000] [--k 10]
-//       [--level-weight 1] [--threads 8]
+//       [--level-weight 1] [--threads 8] [--heard <heldout_heard.bank>]
 //   brosoundml_impact_reader read <reader> <clip>... [--level-trusted]
 //
-// Banks come from broaudio_reference_bank generate. train holds out the
-// training bank's last --val-share rows to pick the best epoch, and uses the
-// first half of the held-out bank to calibrate the intervals and the misfit
-// table; eval reports on the second half only.
+// Banks come from broaudio_reference_bank generate; where a bank is named, a
+// comma-separated list may be given instead (a clean bank and the heard bank
+// generate --heard wrote beside it). train holds out the last --val-share
+// rows of each training bank to pick the best epoch, and uses the first half
+// of each held-out bank to calibrate the intervals and the misfit table; eval
+// reports on the second halves only, clean and heard banks apart.
 
 #include "impact_reader_eval.h"
 #include "impact_reader_net.h"
@@ -86,8 +88,9 @@ int usage() {
                  "      [--seed 1] [--threads 8] [--half] [--device %s]\n"
                  "  brosoundml_impact_reader calibrate <reader> <train.bank> <heldout.bank> [--threads 8]\n"
                  "  brosoundml_impact_reader eval <reader> <train.bank> <heldout.bank> [--queries 10000] [--k 10]\n"
-                 "      [--level-weight 1] [--threads 8]\n"
-                 "  brosoundml_impact_reader read <reader> <clip>... [--level-trusted]\n",
+                 "      [--level-weight 1] [--threads 8] [--heard <heldout_heard.bank>]\n"
+                 "  brosoundml_impact_reader read <reader> <clip>... [--level-trusted]\n"
+                 "  (a bank given for training or calibration may be a comma-separated list)\n",
                  brosoundml_tool::kDeviceChoices);
     return 2;
 }
@@ -142,7 +145,7 @@ void makeBatch(const Dataset& d, const InputNorm& in, const LabelNorm& ln, const
         std::copy_n(d.grid.data() + static_cast<size_t>(i) * kCells, kCells, grid);
         std::mt19937_64 g(seed ^ (0xD1B54A32D192ED03ull * static_cast<uint64_t>(i + 1)));
         double off = 0;
-        const bool trusted = augmentRow(grid, g, aug, &off);
+        const bool trusted = levelUsable(d, i, augmentRow(grid, g, aug, &off));
         makeInput(in, grid, d.level[static_cast<size_t>(i)] + static_cast<float>(off), trusted,
                   b.x.data() + static_cast<size_t>(r) * kInputs);
         for (int l = 0; l < L; ++l) {
@@ -164,15 +167,15 @@ void makeBatch(const Dataset& d, const InputNorm& in, const LabelNorm& ln, const
 
 // Fits what the reader needs beside its layers and writes it to `path`: the
 // embedding statistics and input principal components on augmented training
-// rows; the interval scales and misfit tables on the held-out bank's first
-// half, augmented.
-int calibrate(ref::ImpactReader& r, const Dataset& train, const Dataset& held, const AugmentConfig& aug, int threads,
-              const std::string& path) {
+// rows (spread over every bank given); the interval scales and misfit tables
+// on the first half of each held-out bank, augmented.
+int calibrate(ref::ImpactReader& r, const Dataset& train, const std::vector<Dataset>& held, const AugmentConfig& aug,
+              int threads, const std::string& path) {
     std::vector<char> trusted;
-    const Dataset embedRows = augmentDataset(sliceDataset(train, 0, std::min(train.n, 60000)), aug, 5, trusted, threads);
+    const Dataset embedRows = augmentDataset(strideRows(train, 60000), aug, 5, trusted, threads);
     fitEmbedding(r, embedRows, trusted, threads);
     fitInputComponents(r, embedRows, trusted, 48, threads);
-    const Dataset calib = augmentDataset(sliceDataset(held, 0, held.n / 2), aug, 7, trusted, threads);
+    const Dataset calib = augmentDataset(shareOf(held, 0, 0.5), aug, 7, trusted, threads);
     calibrateIntervals(r, calib, trusted, threads);
     fitMisfitTable(r, calib, trusted, threads);
     std::printf("interval scales:");
@@ -212,19 +215,21 @@ int cmdTrain(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", err.c_str());
         return 1;
     }
-    Dataset all, held;
-    if (!loadDataset(pos[0], all, &err) || !loadDataset(pos[1], held, &err)) {
+    std::vector<Dataset> all, held;
+    if (!loadDatasets(pos[0], all, &err) || !loadDatasets(pos[1], held, &err)) {
         std::fprintf(stderr, "%s\n", err.c_str());
         return 1;
     }
-    const int nVal = static_cast<int>(all.n * valShare);
-    const Dataset train = sliceDataset(all, 0, all.n - nVal);
-    const Dataset val = sliceDataset(all, all.n - nVal, all.n);
-    all = Dataset{};
+    const Dataset train = shareOf(all, 0, 1 - valShare);
+    const Dataset val = shareOf(all, 1 - valShare, 1);
+    all.clear();
     const InputNorm in = inputNorm(train);
     const LabelNorm ln = labelNorm(train);
     const AugmentConfig aug;
-    std::printf("train %d, val %d, held-out %d drops; %s; layers %d", train.n, val.n, held.n,
+    int heardRows = 0, heldRows = 0;
+    for (char h : train.heard) heardRows += h;
+    for (const Dataset& d : held) heldRows += d.n;
+    std::printf("train %d (%d heard), val %d, held-out %d drops; %s; layers %d", train.n, heardRows, val.n, heldRows,
                 brosoundml_tool::device_name(dev), kInputs);
     for (int h : cfg.hidden) std::printf("-%d", h);
     std::printf("-%d\n", 2 * labelCount());
@@ -323,14 +328,13 @@ int cmdCalibrate(int argc, char** argv) {
     const int threads = std::atoi(opt(argc, argv, "--threads", "8"));
     std::string err;
     ref::ImpactReader r;
-    Dataset all, held;
-    if (!ref::loadImpactReader(pos[0], r, &err) || !loadDataset(pos[1], all, &err) || !loadDataset(pos[2], held, &err)) {
+    std::vector<Dataset> all, held;
+    if (!ref::loadImpactReader(pos[0], r, &err) || !loadDatasets(pos[1], all, &err) || !loadDatasets(pos[2], held, &err)) {
         std::fprintf(stderr, "%s\n", err.c_str());
         return 1;
     }
     r.intervalScale.assign(static_cast<size_t>(labelCount()), 1.0f);
-    const Dataset train = sliceDataset(all, 0, all.n - static_cast<int>(all.n * 0.05));
-    return calibrate(r, train, held, AugmentConfig{}, threads, pos[0]);
+    return calibrate(r, shareOf(all, 0, 0.95), held, AugmentConfig{}, threads, pos[0]);
 }
 
 } // namespace

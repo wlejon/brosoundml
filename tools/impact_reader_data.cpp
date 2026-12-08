@@ -63,6 +63,7 @@ bool loadDataset(const std::string& path, Dataset& out, std::string* error) {
     out.level.resize(static_cast<size_t>(out.n));
     out.labels.resize(static_cast<size_t>(out.n) * L);
     out.valid.resize(static_cast<size_t>(out.n) * L);
+    out.heard.assign(static_cast<size_t>(out.n), bank.heard ? 1 : 0);
     for (int i = 0; i < out.n; ++i) {
         const ref::BankEntry& e = bank.entries[static_cast<size_t>(i)];
         std::copy(e.features.grid.begin(), e.features.grid.end(), out.grid.begin() + static_cast<ptrdiff_t>(i) * kCells);
@@ -88,7 +89,54 @@ Dataset sliceDataset(const Dataset& d, int from, int to) {
     s.level.assign(d.level.begin() + from, d.level.begin() + to);
     s.labels.assign(d.labels.begin() + static_cast<ptrdiff_t>(from) * L, d.labels.begin() + static_cast<ptrdiff_t>(to) * L);
     s.valid.assign(d.valid.begin() + static_cast<ptrdiff_t>(from) * L, d.valid.begin() + static_cast<ptrdiff_t>(to) * L);
+    s.heard.assign(d.heard.begin() + from, d.heard.begin() + to);
     return s;
+}
+
+bool loadDatasets(const std::string& paths, std::vector<Dataset>& out, std::string* error) {
+    out.clear();
+    size_t a = 0;
+    while (a <= paths.size()) {
+        const size_t b = std::min(paths.find(',', a), paths.size());
+        if (b > a) {
+            out.emplace_back();
+            if (!loadDataset(paths.substr(a, b - a), out.back(), error)) return false;
+        }
+        a = b + 1;
+    }
+    if (out.empty() && error) *error = "no bank given";
+    return !out.empty();
+}
+
+Dataset concatDatasets(const std::vector<Dataset>& parts) {
+    Dataset s;
+    for (const Dataset& d : parts) {
+        s.n += d.n;
+        s.grid.insert(s.grid.end(), d.grid.begin(), d.grid.end());
+        s.level.insert(s.level.end(), d.level.begin(), d.level.end());
+        s.labels.insert(s.labels.end(), d.labels.begin(), d.labels.end());
+        s.valid.insert(s.valid.end(), d.valid.begin(), d.valid.end());
+        s.heard.insert(s.heard.end(), d.heard.begin(), d.heard.end());
+    }
+    return s;
+}
+
+Dataset strideRows(const Dataset& d, int count) {
+    if (count >= d.n) return d;
+    std::vector<Dataset> rows;
+    for (int k = 0; k < count; ++k) {
+        const int i = static_cast<int>(static_cast<long long>(k) * d.n / count);
+        rows.push_back(sliceDataset(d, i, i + 1));
+    }
+    return concatDatasets(rows);
+}
+
+Dataset shareOf(const std::vector<Dataset>& parts, double fromShare, double toShare) {
+    std::vector<Dataset> cut;
+    for (const Dataset& d : parts) {
+        cut.push_back(sliceDataset(d, static_cast<int>(d.n * fromShare), static_cast<int>(d.n * toShare)));
+    }
+    return concatDatasets(cut);
 }
 
 void renormaliseGrid(float* grid) {
@@ -170,13 +218,16 @@ InputNorm inputNorm(const Dataset& d) {
     n.sd.assign(kInputs, 1.0f);
     for (int c = 0; c <= kCells; ++c) {
         double s = 0, s2 = 0;
+        int cnt = 0;
         for (int i = 0; i < d.n; ++i) {
+            if (c == kCells && !d.heard.empty() && d.heard[static_cast<size_t>(i)]) continue;
             const double v = c < kCells ? d.grid[static_cast<size_t>(i) * kCells + c] : d.level[static_cast<size_t>(i)];
             s += v;
             s2 += v * v;
+            ++cnt;
         }
-        const double m = s / std::max(d.n, 1);
-        const double var = s2 / std::max(d.n, 1) - m * m;
+        const double m = s / std::max(cnt, 1);
+        const double var = s2 / std::max(cnt, 1) - m * m;
         n.mean[static_cast<size_t>(c)] = static_cast<float>(m);
         n.sd[static_cast<size_t>(c)] = static_cast<float>(std::sqrt(std::max(var, 1e-4)));
     }

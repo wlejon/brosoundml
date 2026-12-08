@@ -95,7 +95,8 @@ Dataset augmentDataset(const Dataset& d, const AugmentConfig& cfg, uint64_t seed
     parallelFor(d.n, threads, [&](int i) {
         std::mt19937_64 g(seed ^ (0x9E3779B97F4A7C15ull * static_cast<uint64_t>(i + 1)));
         double off = 0;
-        trusted[static_cast<size_t>(i)] = augmentRow(a.grid.data() + static_cast<size_t>(i) * kCells, g, cfg, &off) ? 1 : 0;
+        const bool drawn = augmentRow(a.grid.data() + static_cast<size_t>(i) * kCells, g, cfg, &off);
+        trusted[static_cast<size_t>(i)] = levelUsable(d, i, drawn) ? 1 : 0;
         a.level[static_cast<size_t>(i)] += static_cast<float>(off);
     });
     return a;

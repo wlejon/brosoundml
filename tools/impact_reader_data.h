@@ -5,6 +5,13 @@
 // flat arrays, and the feature-space augmentation that makes a simulated
 // drop's feature grid look like game audio's.
 //
+// Banks come clean (pressure at 1 m) or heard (the same drops through
+// broaudio's listening chains, reference/chain.h: distance, room, head, EQ,
+// other sounds, a limiter, rendered as audio before the features were taken).
+// A heard row's level is in no known scale, so it is never given as trusted
+// and the labels that need the level are masked on it.
+//
+// On top of either, a feature-space augmentation drawn afresh each epoch.
 // The bank keeps only features, not audio, so every perturbation works on
 // the grid (24 critical bands x 16 log-spaced frames, dB under the largest
 // cell, floored at -80) and is renormalised the way impactFeatures() would
@@ -61,11 +68,28 @@ struct Dataset {
     std::vector<float> level;    // n
     std::vector<float> labels;   // n x labelCount()
     std::vector<char> valid;     // n x labelCount(): false where the bank has no value (no mode found)
+    std::vector<char> heard;     // n: from a heard bank (listening chains); the level is never trusted
 };
 
 bool loadDataset(const std::string& path, Dataset& out, std::string* error);
+// Comma-separated bank paths, one dataset each (a clean bank and its heard
+// bank, say).
+bool loadDatasets(const std::string& paths, std::vector<Dataset>& out, std::string* error);
 // Rows [from, to) of `d`.
 Dataset sliceDataset(const Dataset& d, int from, int to);
+// The rows of each in turn.
+Dataset concatDatasets(const std::vector<Dataset>& parts);
+// Of each dataset, the rows from `fromShare` to `toShare` of its length,
+// concatenated: the same drops of a clean bank and of its heard bank (whose
+// rows follow the clean bank's drops in order).
+Dataset shareOf(const std::vector<Dataset>& parts, double fromShare, double toShare);
+// `count` rows spread evenly over `d` (all of it when count >= d.n).
+Dataset strideRows(const Dataset& d, int count);
+// Whether row i's level may be given as trusted: an augmentation's draw, and
+// never for a heard row.
+inline bool levelUsable(const Dataset& d, int i, bool drawn) {
+    return drawn && (d.heard.empty() || !d.heard[static_cast<size_t>(i)]);
+}
 
 struct AugmentConfig {
     double cleanShare = 0.2;      // rows left untouched
@@ -91,7 +115,8 @@ void renormaliseGrid(float* grid);
 // trusted and sets *levelOffsetDb to the level's error.
 bool augmentRow(float* grid, std::mt19937_64& rng, const AugmentConfig& cfg, double* levelOffsetDb);
 
-// Per-cell and level standardisation (training-set mean and sd).
+// Per-cell and level standardisation (training-set mean and sd; the level's
+// over the rows that are not heard).
 struct InputNorm {
     std::vector<float> mean, sd;  // kInputs (the flag's entries are 0 / 1)
 };
