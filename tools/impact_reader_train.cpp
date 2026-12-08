@@ -7,11 +7,16 @@
 //   brosoundml_impact_reader train <train.bank> <heldout.bank> <out.reader>
 //       [--hidden 256,256,128] [--epochs 40] [--batch 512] [--lr 1e-3] [--beta 0.5]
 //       [--warmup-epochs 2] [--val-share 0.05] [--clean-share 0.5] [--seed 1] [--threads 8] [--half]
-//       [--device auto]
-//   brosoundml_impact_reader calibrate <reader> <train.bank> <heldout.bank> [--threads 8]
+//       [--device auto] [--components 48] [--shrink 0.01]
+//   brosoundml_impact_reader calibrate <reader> <train.bank> <heldout.bank> [--threads 8] [--components 48]
+//       [--shrink 0.01]
 //   brosoundml_impact_reader eval <reader> <train.bank> <heldout.bank> [--queries 10000] [--k 10]
 //       [--level-weight 1] [--threads 8] [--heard <heldout_heard.bank>]
 //   brosoundml_impact_reader read <reader> <clip>... [--level-trusted]
+//
+// --components and --shrink set how the misfit is fitted: the input principal
+// components kept, and how far the embedding covariance is shrunk toward a
+// scaled identity. read prints each clip's two misfit parts as well.
 //
 // Banks come from broaudio_reference_bank generate; where a bank is named, a
 // comma-separated list may be given instead (a clean bank and the heard bank
@@ -88,9 +93,10 @@ int usage() {
                  "  brosoundml_impact_reader stats <bank>\n"
                  "  brosoundml_impact_reader train <train.bank> <heldout.bank> <out.reader> [--hidden 256,256,128]\n"
                  "      [--epochs 40] [--batch 512] [--lr 1e-3] [--beta 0.5] [--warmup-epochs 2] [--val-share 0.05]\n"
-                 "      [--clean-share 0.5]\n"
-                 "      [--seed 1] [--threads 8] [--half] [--device %s]\n"
+                 "      [--clean-share 0.5] [--seed 1] [--threads 8] [--half] [--device %s]\n"
+                 "      [--components 48] [--shrink 0.01]\n"
                  "  brosoundml_impact_reader calibrate <reader> <train.bank> <heldout.bank> [--threads 8]\n"
+                 "      [--components 48] [--shrink 0.01]\n"
                  "  brosoundml_impact_reader eval <reader> <train.bank> <heldout.bank> [--queries 10000] [--k 10]\n"
                  "      [--level-weight 1] [--threads 8] [--heard <heldout_heard.bank>]\n"
                  "  brosoundml_impact_reader read <reader> <clip>... [--level-trusted]\n"
@@ -171,16 +177,31 @@ void makeBatch(const Dataset& d, const InputNorm& in, const LabelNorm& ln, const
     for (auto& th : pool) th.join();
 }
 
+// How the misfit is fitted: --components input principal components, the
+// embedding covariance shrunk --shrink of the way toward a scaled identity.
+struct MisfitOptions {
+    int components = 48;
+    double shrink = 0.01;
+};
+
+MisfitOptions misfitOptions(int argc, char** argv) {
+    MisfitOptions m;
+    m.components = std::atoi(opt(argc, argv, "--components", "48"));
+    m.shrink = std::atof(opt(argc, argv, "--shrink", "0.01"));
+    return m;
+}
+
 // Fits what the reader needs beside its layers and writes it to `path`: the
 // embedding statistics and input principal components on augmented training
 // rows (spread over every bank given); the interval scales and misfit tables
 // on the first half of each held-out bank, augmented.
 int calibrate(ref::ImpactReader& r, const Dataset& train, const std::vector<Dataset>& held, const AugmentConfig& aug,
-              int threads, const std::string& path) {
+              int threads, const MisfitOptions& misfit, const std::string& path) {
     std::vector<char> trusted;
     const Dataset embedRows = augmentDataset(strideRows(train, 60000), aug, 5, trusted, threads);
-    fitEmbedding(r, embedRows, trusted, threads);
-    fitInputComponents(r, embedRows, trusted, 48, threads);
+    fitEmbedding(r, embedRows, trusted, threads, misfit.shrink);
+    const int components = misfit.components;
+    fitInputComponents(r, embedRows, trusted, components, threads);
     const Dataset calib = augmentDataset(shareOf(held, 0, 0.5), aug, 7, trusted, threads);
     calibrateIntervals(r, calib, trusted, threads);
     fitMisfitTable(r, calib, trusted, threads);
@@ -334,7 +355,7 @@ int cmdTrain(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", err.c_str());
         return 1;
     }
-    return calibrate(r, train, held, aug, threads, pos[2]);
+    return calibrate(r, train, held, aug, threads, misfitOptions(argc, argv), pos[2]);
 }
 
 // `calibrate <reader> <train.bank> <heldout.bank>`: the calibration step of
@@ -351,7 +372,7 @@ int cmdCalibrate(int argc, char** argv) {
         return 1;
     }
     r.intervalScale.assign(static_cast<size_t>(labelCount()), 1.0f);
-    return calibrate(r, shareOf(all, 0, 0.95), held, AugmentConfig{}, threads, pos[0]);
+    return calibrate(r, shareOf(all, 0, 0.95), held, AugmentConfig{}, threads, misfitOptions(argc, argv), pos[0]);
 }
 
 } // namespace

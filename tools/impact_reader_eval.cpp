@@ -186,7 +186,7 @@ void calibrateIntervals(ref::ImpactReader& r, const Dataset& d, const std::vecto
     }
 }
 
-void fitEmbedding(ref::ImpactReader& r, const Dataset& d, const std::vector<char>& trusted, int threads) {
+void fitEmbedding(ref::ImpactReader& r, const Dataset& d, const std::vector<char>& trusted, int threads, double shrink) {
     const int D = r.layers[r.layers.size() - 2];
     const std::vector<float> e = embeddings(r, d, trusted, threads);
     std::vector<double> mean(static_cast<size_t>(D), 0.0), cov(static_cast<size_t>(D) * D, 0.0);
@@ -210,7 +210,7 @@ void fitEmbedding(ref::ImpactReader& r, const Dataset& d, const std::vector<char
         trace += cov[static_cast<size_t>(a) * D + a];
     }
     // Shrink toward a scaled identity so dead or nearly constant units stay invertible.
-    const double lambda = 0.01, ridge = lambda * trace / D + 1e-9;
+    const double lambda = std::clamp(shrink, 0.0, 1.0), ridge = lambda * trace / D + 1e-9;
     for (int a = 0; a < D; ++a) {
         for (int b = 0; b < D; ++b) cov[static_cast<size_t>(a) * D + b] *= 1.0 - lambda;
         cov[static_cast<size_t>(a) * D + a] += ridge;

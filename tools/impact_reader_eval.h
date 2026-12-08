@@ -43,7 +43,11 @@ Estimates predictNearest(const Dataset& bank, const Dataset& queries, int k, dou
 
 void calibrateIntervals(broaudio::reference::ImpactReader& r, const Dataset& d, const std::vector<char>& trusted,
                         int threads);
-void fitEmbedding(broaudio::reference::ImpactReader& r, const Dataset& d, const std::vector<char>& trusted, int threads);
+// `shrink`: the covariance is shrunk that far toward a scaled identity before
+// it is inverted, so directions the training rows hardly vary along do not
+// dominate the distance.
+void fitEmbedding(broaudio::reference::ImpactReader& r, const Dataset& d, const std::vector<char>& trusted, int threads,
+                  double shrink = 0.01);
 void fitInputComponents(broaudio::reference::ImpactReader& r, const Dataset& d, const std::vector<char>& trusted,
                         int components, int threads);
 void fitMisfitTable(broaudio::reference::ImpactReader& r, const Dataset& d, const std::vector<char>& trusted,

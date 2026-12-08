@@ -190,7 +190,8 @@ int cmdRead(int argc, char** argv) {
             continue;
         }
         const ref::ImpactReading rd = ref::readImpact(r, featuresOf(c.samples, c.sampleRate), trusted);
-        std::printf("%s\n%s", argv[i], rd.text.c_str());
+        std::printf("%s\n%s  (misfit parts: embedding %.1f, input residual %.1f)\n", argv[i], rd.text.c_str(),
+                    ref::tablePercentile(r.misfitTable, rd.embedDistance), ref::tablePercentile(r.inputTable, rd.inputResidual));
     }
     return 0;
 }
