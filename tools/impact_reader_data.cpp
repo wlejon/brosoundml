@@ -212,6 +212,15 @@ bool augmentRow(float* grid, std::mt19937_64& rng, const AugmentConfig& cfg, dou
     return trusted;
 }
 
+bool augmentDatasetRow(const Dataset& d, int i, float* grid, std::mt19937_64& rng, const AugmentConfig& cfg,
+                       double* levelOffsetDb) {
+    if (isHeard(d, i)) {
+        *levelOffsetDb = 0;
+        return false;
+    }
+    return augmentRow(grid, rng, cfg, levelOffsetDb);
+}
+
 InputNorm inputNorm(const Dataset& d) {
     InputNorm n;
     n.mean.assign(kInputs, 0.0f);

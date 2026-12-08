@@ -6,7 +6,8 @@
 //   brosoundml_impact_reader stats <bank>
 //   brosoundml_impact_reader train <train.bank> <heldout.bank> <out.reader>
 //       [--hidden 256,256,128] [--epochs 40] [--batch 512] [--lr 1e-3] [--beta 0.5]
-//       [--warmup-epochs 2] [--val-share 0.05] [--seed 1] [--threads 8] [--half] [--device auto]
+//       [--warmup-epochs 2] [--val-share 0.05] [--clean-share 0.5] [--seed 1] [--threads 8] [--half]
+//       [--device auto]
 //   brosoundml_impact_reader calibrate <reader> <train.bank> <heldout.bank> [--threads 8]
 //   brosoundml_impact_reader eval <reader> <train.bank> <heldout.bank> [--queries 10000] [--k 10]
 //       [--level-weight 1] [--threads 8] [--heard <heldout_heard.bank>]
@@ -17,7 +18,9 @@
 // generate --heard wrote beside it). train holds out the last --val-share
 // rows of each training bank to pick the best epoch, and uses the first half
 // of each held-out bank to calibrate the intervals and the misfit table; eval
-// reports on the second halves only, clean and heard banks apart.
+// reports on the second halves only, clean and heard banks apart. With heard
+// banks, each epoch repeats the clean rows (each time perturbed afresh) so
+// they make up about --clean-share of it.
 
 #include "impact_reader_eval.h"
 #include "impact_reader_net.h"
@@ -85,6 +88,7 @@ int usage() {
                  "  brosoundml_impact_reader stats <bank>\n"
                  "  brosoundml_impact_reader train <train.bank> <heldout.bank> <out.reader> [--hidden 256,256,128]\n"
                  "      [--epochs 40] [--batch 512] [--lr 1e-3] [--beta 0.5] [--warmup-epochs 2] [--val-share 0.05]\n"
+                 "      [--clean-share 0.5]\n"
                  "      [--seed 1] [--threads 8] [--half] [--device %s]\n"
                  "  brosoundml_impact_reader calibrate <reader> <train.bank> <heldout.bank> [--threads 8]\n"
                  "  brosoundml_impact_reader eval <reader> <train.bank> <heldout.bank> [--queries 10000] [--k 10]\n"
@@ -143,9 +147,11 @@ void makeBatch(const Dataset& d, const InputNorm& in, const LabelNorm& ln, const
         const int i = idx[static_cast<size_t>(from + r)];
         float grid[kCells];
         std::copy_n(d.grid.data() + static_cast<size_t>(i) * kCells, kCells, grid);
-        std::mt19937_64 g(seed ^ (0xD1B54A32D192ED03ull * static_cast<uint64_t>(i + 1)));
+        // Seeded by the row and its place in the epoch: a row drawn twice is perturbed twice.
+        std::mt19937_64 g(seed ^ (0xD1B54A32D192ED03ull * static_cast<uint64_t>(i + 1)) ^
+                          (0x9E3779B97F4A7C15ull * static_cast<uint64_t>(from + r + 1)));
         double off = 0;
-        const bool trusted = levelUsable(d, i, augmentRow(grid, g, aug, &off));
+        const bool trusted = augmentDatasetRow(d, i, grid, g, aug, &off);
         makeInput(in, grid, d.level[static_cast<size_t>(i)] + static_cast<float>(off), trusted,
                   b.x.data() + static_cast<size_t>(r) * kInputs);
         for (int l = 0; l < L; ++l) {
@@ -206,6 +212,7 @@ int cmdTrain(int argc, char** argv) {
     const double beta = std::atof(opt(argc, argv, "--beta", "0.5"));
     const int warmupEpochs = std::atoi(opt(argc, argv, "--warmup-epochs", "2"));
     const double valShare = std::atof(opt(argc, argv, "--val-share", "0.05"));
+    const double cleanShare = std::atof(opt(argc, argv, "--clean-share", "0.5"));
     const int threads = std::atoi(opt(argc, argv, "--threads", "8"));
 
     brotensor::init();
@@ -235,12 +242,22 @@ int cmdTrain(int argc, char** argv) {
     std::printf("-%d\n", 2 * labelCount());
 
     Net net(cfg, dev);
-    std::vector<int> idx(static_cast<size_t>(train.n));
-    std::iota(idx.begin(), idx.end(), 0);
+    // An epoch: every heard row once and every clean row `reps` times, so that
+    // clean rows make up about --clean-share of it.
+    const int cleanRows = train.n - heardRows;
+    int reps = 1;
+    if (heardRows > 0 && cleanRows > 0 && cleanShare > 0 && cleanShare < 1) {
+        reps = std::max(1, static_cast<int>(std::lround(cleanShare / (1 - cleanShare) * heardRows / cleanRows)));
+    }
+    std::vector<int> idx;
+    for (int i = 0; i < train.n; ++i) {
+        for (int k = 0; k < (isHeard(train, i) ? 1 : reps); ++k) idx.push_back(i);
+    }
+    std::printf("an epoch: %zu rows (clean rows x%d)\n", idx.size(), reps);
     std::vector<int> valIdx(static_cast<size_t>(val.n));
     std::iota(valIdx.begin(), valIdx.end(), 0);
     std::mt19937_64 shuffle(cfg.seed * 7 + 1);
-    const int steps = train.n / B;
+    const int steps = static_cast<int>(idx.size()) / B;
     const long total = static_cast<long>(steps) * epochs;
     const long warmSteps = std::min<long>(500, total / 20);
     double bestVal = 1e300;

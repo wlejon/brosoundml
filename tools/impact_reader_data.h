@@ -85,11 +85,10 @@ Dataset concatDatasets(const std::vector<Dataset>& parts);
 Dataset shareOf(const std::vector<Dataset>& parts, double fromShare, double toShare);
 // `count` rows spread evenly over `d` (all of it when count >= d.n).
 Dataset strideRows(const Dataset& d, int count);
+inline bool isHeard(const Dataset& d, int i) { return !d.heard.empty() && d.heard[static_cast<size_t>(i)]; }
 // Whether row i's level may be given as trusted: an augmentation's draw, and
 // never for a heard row.
-inline bool levelUsable(const Dataset& d, int i, bool drawn) {
-    return drawn && (d.heard.empty() || !d.heard[static_cast<size_t>(i)]);
-}
+inline bool levelUsable(const Dataset& d, int i, bool drawn) { return drawn && !isHeard(d, i); }
 
 struct AugmentConfig {
     double cleanShare = 0.2;      // rows left untouched
@@ -114,6 +113,11 @@ void renormaliseGrid(float* grid);
 // A random mix of the above per AugmentConfig; returns whether the level is
 // trusted and sets *levelOffsetDb to the level's error.
 bool augmentRow(float* grid, std::mt19937_64& rng, const AugmentConfig& cfg, double* levelOffsetDb);
+// augmentRow for row i of `d` (its grid copied into `grid`): a heard row is
+// left as heard (its chain already tilted, filtered, noised and moved it)
+// and its level is untrusted.
+bool augmentDatasetRow(const Dataset& d, int i, float* grid, std::mt19937_64& rng, const AugmentConfig& cfg,
+                       double* levelOffsetDb);
 
 // Per-cell and level standardisation (training-set mean and sd; the level's
 // over the rows that are not heard).
