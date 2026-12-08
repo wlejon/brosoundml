@@ -14,6 +14,7 @@
 #include <broaudio/reference/reader.h>
 #include <brotensor/runtime.h>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdio>
