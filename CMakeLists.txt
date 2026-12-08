@@ -327,6 +327,13 @@ if(BROSOUNDML_TOOLS AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_executable(brosoundml_cluster_diarize tools/cluster_diarize.cpp)
     target_link_libraries(brosoundml_cluster_diarize PRIVATE brosoundml)
 
+    # The impact reader: trains broaudio's reference/reader.h network on reference banks.
+    add_library(brosoundml_impact_reader_lib STATIC tools/impact_reader_data.cpp tools/impact_reader_net.cpp
+                tools/impact_reader_eval.cpp)
+    target_link_libraries(brosoundml_impact_reader_lib PUBLIC brosoundml broaudio)
+    add_executable(brosoundml_impact_reader tools/impact_reader_train.cpp tools/impact_reader_report.cpp)
+    target_link_libraries(brosoundml_impact_reader PRIVATE brosoundml_impact_reader_lib)
+
     # laya-audio: the audio front end for Laya (docs/laya-audio.md).
     add_library(brosoundml_laya_audio_data STATIC tools/laya_audio_data.cpp tools/laya_audio_decode.cpp
                 tools/laya_audio_augment.cpp tools/laya_audio_task.cpp tools/laya_audio_corpus.cpp
