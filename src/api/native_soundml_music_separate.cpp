@@ -13,6 +13,7 @@
 #include "soundml_music_internal.h"
 
 #include <brosoundml/htdemucs.h>
+#include <brotensor/runtime.h>
 
 #include <algorithm>
 #include <atomic>
@@ -178,6 +179,9 @@ Value separatorSeparate(Value self, std::span<const Value> a) {
     if (!w->busy.tryClaim()) return ev::throwError("separate: an operation is already in flight on this separator");
     auto work = [job](const std::atomic<bool>& cancel) {
         brotensor::DeviceScope scope(job->device);
+        // A background job: on a stream of its own at low priority, so a
+        // YuE2 stream playing beside it is not held up behind its kernels.
+        brotensor::SideStream side(job->device);
         brosoundml::SeparateOptions so = job->so;
         so.cancel = cancelCheckOf(cancel);
         so.on_progress = [&](int d, int t) {
