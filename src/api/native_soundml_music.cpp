@@ -82,6 +82,7 @@ bool readParams(Value opts, brosoundml::Yue2Params& p, std::string& err) {
     if (!ev::isObject(opts)) return true;
     ev::Persistent root(opts);
     getStrOpt(root.get(), "style", p.style);
+    if (!music::readTagEmbeds(root.get(), p.tag_embeds, err)) return false;
     getStrOpt(root.get(), "lyrics", p.lyrics);
     getStrOpt(root.get(), "abc", p.abc);
     {
@@ -640,6 +641,8 @@ void decorateYue2(ObjectBuilder& b) {
             return ev::throwError(std::string("detokenize: ") + e.what());
         }
     });
+    b.def("embedTags", 2, music::yue2EmbedTags);
+    b.def("embedCodecs", 2, music::yue2EmbedCodecs);
 }
 
 // ── VAE ──────────────────────────────────────────────────────────────────────
@@ -974,6 +977,7 @@ void installMusic(ObjectBuilder& bro) {
     // A stream's knob clamps with no model or stream: a fresh object each
     // read, the one a running stream's knobRanges gives.
     music.accessor("knobRanges", [](Value, std::span<const Value>) -> Value { return music::knobRanges(); });
+    music.accessor("embedBasis", [](Value, std::span<const Value>) -> Value { return music::embedBasis(); });
     // The energy knob's latent direction (64 floats): a stream decodes
     // latents + energy[f] * direction, so a take's audio is that sum.
     music.accessor("energyDirection", [](Value, std::span<const Value>) -> Value {

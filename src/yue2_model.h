@@ -52,6 +52,10 @@ struct SteerDev {
 struct LayerHooks {
     std::vector<std::vector<SteerDev>> steer;   // [layer], may be empty
     std::vector<char> capture;                  // [layer] 1 = report the residual
+    // Optional pre-layer-0 embedding replacement (branch 0 / conditional only):
+    // rows [embed_pos0, embed_pos0 + embed_patch.rows) replace embed_tokens output.
+    brotensor::Tensor embed_patch;              // (K, H) at model dtype
+    int embed_pos0 = 0;
     // (layer, pos0, rows, eval, data[rows * H]) — host FP32 copy of the
     // residual after `layer` at positions [pos0, pos0 + rows); eval = the NAR
     // velocity evaluation index, -1 on the AR path.
@@ -113,6 +117,10 @@ public:
     // Upload a host steering delta (n * H floats, n = 1 or rows) scaled by
     // `scale` at the model's dtype.
     SteerDev make_steer(const std::vector<float>& delta, float scale, int pos0, bool per_position) const;
+    // Upload K * H FP32 floats as a pre-layer-0 embedding patch at model dtype.
+    brotensor::Tensor make_embed_patch(const std::vector<float>& data) const;
+    // Read rows for `ids` from model.embed_tokens.weight into host FP32 (ids.size() * H).
+    std::vector<float> lookup_embed_rows(const std::vector<int32_t>& ids) const;
     // Prefill `ids` into branch b (empty cache) and compute that branch's
     // logits row for its last token over lm_head rows [lo, hi).
     void ar_prefill(ArSession& s, int b, const std::vector<int32_t>& ids, int lo, int hi) const;

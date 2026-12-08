@@ -23,12 +23,19 @@ UniformFn stage_uniform(const Yue2Params& p, const std::shared_ptr<std::size_t>&
     };
 }
 
-StageHooks make_hooks(const Model& m, const Yue2Params& p, Yue2Stage stage, const Yue2Callbacks& cb) {
+StageHooks make_hooks(const Core& I, const Yue2Params& p, Yue2Stage stage, const Yue2Callbacks& cb) {
+    const Model& m = I.model;
     StageHooks sh;
     const int L = m.config().layers, H = m.config().hidden;
     const bool nar = stage == Yue2Stage::Synthesize;
     sh.hooks.steer.resize(L);
     sh.hooks.capture.assign(L, 0);
+    if (!nar && !p.tag_embeds.empty()) {
+        const Encode enc = [&](const std::string& s) { return I.encode(s); };
+        sh.hooks.embed_pos0 = tag_embed_pos0(p, enc);
+        sh.hooks.embed_patch = m.make_embed_patch(p.tag_embeds);
+        sh.active = true;
+    }
     for (const Yue2Steer& s : p.steer) {
         if (s.layer < 0 || s.layer >= L) fail("steer layer out of range");
         if (s.nar != nar) continue;

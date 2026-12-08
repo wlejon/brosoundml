@@ -58,9 +58,9 @@ Yue2Result Yue2::generate(const Yue2Params& p, const Yue2Callbacks& cb, const Ca
         if (g != 1.0f) neg = negative_prefix(p, enc, res.plan.abc_ids);
         const auto& prefix = res.plan.prefix;
         const int P = static_cast<int>(prefix.size());
-        const StageHooks sh = make_hooks(I.model, p, Yue2Stage::Semantic, cb);
-        const StageHooks ah = make_hooks(I.model, p, Yue2Stage::Semantic, Yue2Callbacks{});
-        const StageHooks nh = make_hooks(I.model, p, Yue2Stage::Synthesize, cb);
+        const StageHooks sh = make_hooks(I, p, Yue2Stage::Semantic, cb);
+        const StageHooks ah = make_hooks(I, p, Yue2Stage::Semantic, Yue2Callbacks{});
+        const StageHooks nh = make_hooks(I, p, Yue2Stage::Synthesize, cb);
         const int W = p.nar_chunk_frames;
         const bool synth = p.run_synthesize;
         std::vector<float> noise;

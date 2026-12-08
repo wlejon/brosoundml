@@ -45,7 +45,7 @@ struct StageHooks {
     bool active = false;
     const LayerHooks* get() const { return active ? &hooks : nullptr; }
 };
-StageHooks make_hooks(const Model& m, const Yue2Params& p, Yue2Stage stage, const Yue2Callbacks& cb);
+StageHooks make_hooks(const Core& I, const Yue2Params& p, Yue2Stage stage, const Yue2Callbacks& cb);
 
 // Uniform source of one stage: Yue2Params::test_uniforms from `*cursor` on,
 // else a fresh generator seeded with the request seed (each stage reseeds,

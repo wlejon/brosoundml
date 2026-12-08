@@ -197,12 +197,22 @@ void apply_hooks(const ModelWeights& w, const LayerHooks* hooks, int l, bt::Tens
 
 void ar_rows(const ModelWeights& w, RowScratch& sc, const int32_t* ids, int n, int pos0,
              std::vector<bt::Tensor>& K, std::vector<bt::Tensor>& V, bool kv_only,
-             const LayerHooks* hooks, bool capture) {
+             const LayerHooks* hooks, bool capture, bool patch_embed) {
     const Config& c = w.cfg;
     const int hd = c.head_dim, qd = c.n_q * hd, kd = c.n_kv * hd;
     if (pos0 + n > w.cos_tbl.rows) model_fail("position beyond the RoPE table");
     upload_ids(w, ids, n, sc.idx);
     bt::embedding_lookup_forward(w.embed, static_cast<const int32_t*>(sc.idx.data), n, sc.x);
+    if (patch_embed && hooks && hooks->embed_patch.rows > 0) {
+        const int a = std::max(pos0, hooks->embed_pos0);
+        const int b = std::min(pos0 + n, hooks->embed_pos0 + hooks->embed_patch.rows);
+        if (a < b) {
+            const int H = c.hidden;
+            bt::copy_d2d(hooks->embed_patch, (a - hooks->embed_pos0) * H,
+                         sc.x, (a - pos0) * H,
+                         (b - a) * H);
+        }
+    }
     const bt::Tensor cos = rows_view(w.cos_tbl, pos0, n), sin = rows_view(w.sin_tbl, pos0, n);
     // The BF16 weight, or (dropped) its quantised copy dequantized into the
     // shared scratch: each use follows its dequantize in stream order.
@@ -376,6 +386,35 @@ SteerDev Model::make_steer(const std::vector<float>& delta, float scale, int pos
     return s;
 }
 
+bt::Tensor Model::make_embed_patch(const std::vector<float>& data) const {
+    const ModelWeights& w = *w_;
+    const int H = w.cfg.hidden;
+    if (data.empty() || data.size() % H != 0) model_fail("tag_embeds must be a multiple of hidden_size floats");
+    const int rows = static_cast<int>(data.size() / H);
+    bt::DeviceScope scope(w.dev);
+    bt::Tensor f = bt::Tensor::from_host_on(w.dev, data.data(), rows, H);
+    if (w.dt == bt::Dtype::FP32) return f;
+    bt::Tensor out;
+    bt::cast(f, out, w.dt);
+    return out;
+}
+
+std::vector<float> Model::lookup_embed_rows(const std::vector<int32_t>& ids) const {
+    if (!loaded()) model_fail("not loaded");
+    const ModelWeights& w = *w_;
+    if (ids.empty()) return {};
+    for (int32_t id : ids)
+        if (id < 0 || id >= w.cfg.vocab) model_fail("lookup_embed_rows: token id outside vocabulary");
+    bt::DeviceScope scope(w.dev);
+    const int n = static_cast<int>(ids.size());
+    bt::Tensor idx, out;
+    upload_ids(w, ids.data(), n, idx);
+    bt::embedding_lookup_forward(w.embed, static_cast<const int32_t*>(idx.data), n, out);
+    std::vector<float> host;
+    to_host_f32(w, out, host);
+    return host;
+}
+
 std::unique_ptr<ArSession> Model::ar_session(int branches, int capacity, const LayerHooks* hooks,
                                              int max_capacity) const {
     if (!loaded()) model_fail("not loaded");
@@ -483,8 +522,8 @@ void Model::ar_prefill(ArSession& s, int b, const std::vector<int32_t>& ids, int
     ar_reserve(s, n);
     for (int32_t t : ids)
         if (t < 0 || t >= w.cfg.vocab) model_fail("token id outside the vocabulary");
-    // Capture reports branch 0 only; steering acts on every branch.
-    ar_rows(w, s.pre, ids.data(), n, 0, s.K[b], s.V[b], false, s.hooks, b == 0);
+    // Capture & embed_patch act on branch 0 (conditional) only; whole-sequence steering acts on every branch.
+    ar_rows(w, s.pre, ids.data(), n, 0, s.K[b], s.V[b], false, s.hooks, b == 0, b == 0);
     bt::Tensor last = rows_view(s.pre.x, n - 1, 1);
     bt::Tensor normed, row;
     bt::rms_norm_forward(last, w.final_norm, w.cfg.eps, normed);

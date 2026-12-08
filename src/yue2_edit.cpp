@@ -123,7 +123,7 @@ Yue2SpliceResult Yue2::splice(const Yue2Params& p, const Yue2Plan& plan, const Y
     const int longest = static_cast<int>(std::max(plan.prefix.size(), neg.size()));
     if (longest + kept > CONTEXT) fail("splice: prefix + song exceeds the 24576-token context");
 
-    const StageHooks hooks = make_hooks(m, p, Yue2Stage::Semantic, cb);
+    const StageHooks hooks = make_hooks(I, p, Yue2Stage::Semantic, cb);
     S.sess = m.ar_session(S.B, std::min(CONTEXT, longest + kept + 1024), hooks.get(), CONTEXT);
     std::vector<int32_t> hist;   // the song so far, absolute ids (the repetition penalty's history)
     for (int32_t c : sp.before) hist.push_back(c + CODEC_OFFSET);
@@ -275,8 +275,8 @@ std::vector<float> Yue2::inpaint(const Yue2Params& p, const Yue2Plan& plan, cons
     const Model& m = I.model;
     brotensor::DeviceScope scope(m.device());
     const auto noise = song_noise(p, T);
-    const StageHooks nh = make_hooks(m, p, Yue2Stage::Synthesize, cb);
-    const StageHooks ah = make_hooks(m, p, Yue2Stage::Semantic, Yue2Callbacks{});
+    const StageHooks nh = make_hooks(I, p, Yue2Stage::Synthesize, cb);
+    const StageHooks ah = make_hooks(I, p, Yue2Stage::Semantic, Yue2Callbacks{});
     // A window is 1000 frames where the song allows: kept frames fill what the
     // span does not (a short window solves loud: a 10 s span at norm 8.37 in
     // 500 frames, 8.09 in 1000, the whole render 8.01; 1500 bought little

@@ -77,14 +77,15 @@ namespace brosoundml {
 inline constexpr const char* kYue2Instrumental = "[Intro]\n\n[Instrumental]\n\n[Interlude]\n\n[Instrumental]\n";
 
 struct Yue2EndlessTarget {
-    std::string style;          // "[Tags]" text
-    std::string score;          // ABC; empty = none (cot off). Under a score the chunks carry it (cot full)
-    std::string vocalise;       // optional wordless vocalise sheet; empty = kYue2Instrumental
-    Yue2Knobs knobs;            // clamped
-    std::string tag;            // the caller's label, echoed
-    double at = -1;             // program seconds (path entries); < 0 = now
+    std::string style;               // "[Tags]" text (ignored when tag_embeds is non-empty)
+    std::vector<float> tag_embeds;   // optional continuous [Tags] embedding block (K * 2048 floats)
+    std::string score;               // ABC; empty = none (cot off). Under a score the chunks carry it (cot full)
+    std::string vocalise;            // optional wordless vocalise sheet; empty = kYue2Instrumental
+    Yue2Knobs knobs;                 // clamped
+    std::string tag;                 // the caller's label, echoed
+    double at = -1;                  // program seconds (path entries); < 0 = now
     bool same_music(const Yue2EndlessTarget& o) const {
-        return style == o.style && score == o.score && vocalise == o.vocalise;
+        return style == o.style && tag_embeds == o.tag_embeds && score == o.score && vocalise == o.vocalise;
     }
 };
 

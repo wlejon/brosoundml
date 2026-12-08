@@ -233,11 +233,35 @@ int32_t draw(const std::vector<float>& scores, int lo, float temperature, const 
     return lo + last;
 }
 
+int tag_embed_pos0(const Yue2Params& p, const Encode& enc) {
+    if (p.tag_embeds.empty()) return -1;
+    std::string pre = instruction(p.cot);
+    pre += "\n[Tags]\n";
+    return 1 + static_cast<int>(enc(pre).size());
+}
+
 std::vector<int32_t> token_prefix(const Yue2Params& p, const Encode& enc,
                                   const std::vector<int32_t>* abc_ids) {
     std::vector<int32_t> base{EOD};
-    const auto t = enc(request_text(p.cot, p.style, p.lyrics));
-    base.insert(base.end(), t.begin(), t.end());
+    if (!p.tag_embeds.empty()) {
+        if (p.tag_embeds.size() % Yue2::kHiddenDim != 0)
+            fail("tag_embeds must be a multiple of 2048 floats");
+        const int slots = static_cast<int>(p.tag_embeds.size() / Yue2::kHiddenDim);
+        if (slots < 1 || slots > 64) fail("tag_embeds must hold 1..64 rows");
+        std::string pre = instruction(p.cot);
+        pre += "\n[Tags]\n";
+        const auto t_pre = enc(pre);
+        base.insert(base.end(), t_pre.begin(), t_pre.end());
+        base.insert(base.end(), static_cast<std::size_t>(slots), 0);
+        std::string post = "\n[Lyrics]\n";
+        post += p.lyrics;
+        post += "\n";
+        const auto t_post = enc(post);
+        base.insert(base.end(), t_post.begin(), t_post.end());
+    } else {
+        const auto t = enc(request_text(p.cot, p.style, p.lyrics));
+        base.insert(base.end(), t.begin(), t.end());
+    }
     if (p.cot == Yue2Cot::Off) {
         base.insert(base.end(), {ABC_START, ABC_END, MUSIC_START});
         return base;

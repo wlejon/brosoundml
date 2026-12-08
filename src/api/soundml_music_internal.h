@@ -75,5 +75,10 @@ Value musicWriteWav(Value self, std::span<const Value> a);
 // { energy, texture, percussion, arrangement, density, timbre: { min, max } }: the clamps
 // Yue2Knobs::clamp applies, as a stream's knobRanges and bro.music.knobRanges.
 Value knobRanges();
+// Continuous [Tags] embedding-layer helpers (native_soundml_music_stream.cpp).
+bool readTagEmbeds(Value obj, std::vector<float>& out, std::string& err);
+Value yue2EmbedTags(Value self, std::span<const Value> a);
+Value yue2EmbedCodecs(Value self, std::span<const Value> a);
+Value embedBasis();
 
 }  // namespace brosoundml::api::music

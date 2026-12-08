@@ -129,7 +129,12 @@ struct Yue2Hidden {
 };
 
 struct Yue2Params {
-    std::string style;                 // "[Tags]" text
+    std::string style;                 // "[Tags]" text (ignored when tag_embeds is non-empty)
+    // Optional continuous [Tags] embedding block: K * 2048 FP32 floats (1 <= K <= 64).
+    // Injected directly into the [Tags] token slots right after embed_tokens before
+    // layer 0 on the conditional branch (plan, semantic, and NAR prefill), leaving
+    // generated ABC and codec tokens unperturbed.
+    std::vector<float> tag_embeds;
     std::string lyrics;                // "[Lyrics]" text (sections like [verse])
     Yue2Cot     cot  = Yue2Cot::Full;
     std::string abc;                   // non-empty: use this score, skip planning
@@ -268,6 +273,16 @@ struct Yue2Callbacks {
     std::function<void(bool cancelled, const std::string& error)> on_done;
 };
 
+// Unsupervised PCA basis of YuE2-3B's model.embed_tokens.weight (yue2_directions.cpp).
+struct Yue2EmbedBasis {
+    int hidden = 2048;
+    int default_slots = 12;
+    float target_rms = 0.0f;
+    std::vector<float> mean;                  // 2048
+    std::vector<std::vector<float>> pcs;      // 8 x 2048 unit PCs
+    static const Yue2EmbedBasis& builtin_ref();
+};
+
 class Yue2 {
 public:
     Yue2();
@@ -325,10 +340,18 @@ public:
 
     std::vector<int32_t> tokenize(const std::string& text) const;
     std::string detokenize(const std::vector<int32_t>& ids) const;
+    // Direct embedding-layer lookup helpers for continuous [Tags] conditioning:
+    // embed_tags encodes `text` and returns `slots` x 2048 FP32 rows (resampled/tiled
+    // from its token embeddings; slots <= 0 returns natural token length).
+    std::vector<float> embed_tags(const std::string& text, int slots = 12) const;
+    // embed_codecs subsamples `slots` codec ids (0..32767), looks up their rows in
+    // embed_tokens (+ CODEC_OFFSET), and RMS-matches each row to target_rms.
+    std::vector<float> embed_codecs(const std::vector<int32_t>& codec_ids, int slots = 12) const;
 
     bool loaded() const;
     brotensor::Device device() const;
 
+    static constexpr int kHiddenDim = 2048;
     static constexpr int kLatentDim = 64;
     static constexpr int kFrameRate = 25;
 

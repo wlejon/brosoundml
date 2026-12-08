@@ -175,7 +175,7 @@ std::unique_ptr<NarChunk> Model::nar_chunk(const std::vector<int32_t>& ar, int f
         ar_reserve(s, ar_len + N);
         if (opt.reuse_rows < ar_len)
             ar_rows(w, c->sc, ar.data() + opt.reuse_rows, ar_len - opt.reuse_rows, opt.reuse_rows, s.K[0], s.V[0],
-                    /*kv_only=*/true, opt.ar_hooks, /*capture=*/false);
+                    /*kv_only=*/true, opt.ar_hooks, /*capture=*/false, /*patch_embed=*/true);
         for (int l = 0; l < cf.layers; ++l) {
             c->K.push_back(rows_view(s.K[0][l], 0, ar_len + N));
             c->V.push_back(rows_view(s.V[0][l], 0, ar_len + N));
@@ -203,7 +203,7 @@ std::unique_ptr<NarChunk> Model::nar_chunk(const std::vector<int32_t>& ar, int f
     }
     if (done < ar_len)
         ar_rows(w, c->sc, ar.data() + done, ar_len - done, done, c->K, c->V, /*kv_only=*/true, opt.ar_hooks,
-                /*capture=*/false);
+                /*capture=*/false, /*patch_embed=*/true);
     c->cos = rows_view(w.cos_tbl, ar_len, N);
     c->sin = rows_view(w.sin_tbl, ar_len, N);
     c->xpad = bt::Tensor::zeros_on(w.dev, N, cf.latent, w.dt);

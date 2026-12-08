@@ -227,6 +227,8 @@ const char kArL21[] =
 
 // The style axes: kSemantic_<axis>_L24 (yue2-research export_dirs.py).
 #include "yue2_style_directions.inc"
+// Unsupervised PCA basis of model.embed_tokens.weight (probe_embed_pcs.py).
+#include "yue2_embed_basis.inc"
 
 int hexv(char c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -292,6 +294,22 @@ const Yue2SemanticAxis* Yue2Directions::axis(const std::string& name) const {
     for (const auto& a : semantic)
         if (a.name == name) return &a;
     return nullptr;
+}
+
+const Yue2EmbedBasis& Yue2EmbedBasis::builtin_ref() {
+    static const Yue2EmbedBasis b = [] {
+        Yue2EmbedBasis out;
+        out.hidden = 2048;
+        out.default_slots = 12;
+        out.target_rms = kEmbedTargetRms;
+        out.mean = decode(kEmbedMean, 2048);
+        const char* tbl[8] = {kEmbedPc1, kEmbedPc2, kEmbedPc3, kEmbedPc4,
+                              kEmbedPc5, kEmbedPc6, kEmbedPc7, kEmbedPc8};
+        out.pcs.reserve(8);
+        for (const char* hex : tbl) out.pcs.push_back(decode(hex, 2048));
+        return out;
+    }();
+    return b;
 }
 
 }  // namespace brosoundml

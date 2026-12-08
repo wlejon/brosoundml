@@ -7,6 +7,7 @@
 #include <brotensor/runtime.h>
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace brosoundml {
@@ -54,7 +55,7 @@ PlanOut plan_impl(const Core& I, const Yue2Params& p, const Yue2Callbacks& cb,
         o.plan.prefix = token_prefix(p, enc, &o.plan.abc_ids);
         return o;
     }
-    const StageHooks hooks = make_hooks(I.model, p, Yue2Stage::Plan, cb);
+    const StageHooks hooks = make_hooks(I, p, Yue2Stage::Plan, cb);
     const auto prefix = token_prefix(p, enc, nullptr);
     TokenFn on_tok;
     if (cb.on_abc)
@@ -104,6 +105,80 @@ std::string Yue2::detokenize(const std::vector<int32_t>& ids) const {
     return utf8_replace(impl_->tok->decode(kept));
 }
 
+std::vector<float> Yue2::embed_tags(const std::string& text, int slots) const {
+    if (!loaded()) fail("not loaded");
+    const Impl& I = *impl_;
+    const auto ids = I.encode(text);
+    const int H = kHiddenDim;
+    if (ids.empty()) {
+        const int n = slots > 0 ? slots : 1;
+        const auto& b = Yue2EmbedBasis::builtin_ref();
+        std::vector<float> out(static_cast<std::size_t>(n) * H);
+        for (int r = 0; r < n; ++r) std::copy(b.mean.begin(), b.mean.end(), out.begin() + static_cast<std::ptrdiff_t>(r) * H);
+        return out;
+    }
+    const std::vector<float> raw = I.model.lookup_embed_rows(ids);
+    const int src_n = static_cast<int>(ids.size());
+    if (slots <= 0 || slots == src_n) return raw;
+    if (slots > 64) fail("embed_tags: slots must be <= 64");
+    // Linearly resample token sequence into `slots` fixed rows and preserve per-row RMS.
+    std::vector<float> out(static_cast<std::size_t>(slots) * H, 0.0f);
+    for (int r = 0; r < slots; ++r) {
+        const float pos = slots == 1 ? 0.0f : static_cast<float>(r) * static_cast<float>(src_n - 1) / static_cast<float>(slots - 1);
+        const int i0 = std::min(src_n - 1, static_cast<int>(pos));
+        const int i1 = std::min(src_n - 1, i0 + 1);
+        const float w1 = pos - static_cast<float>(i0), w0 = 1.0f - w1;
+        float n0 = 0, n1 = 0, nm = 0;
+        const float* p0 = raw.data() + static_cast<std::size_t>(i0) * H;
+        const float* p1 = raw.data() + static_cast<std::size_t>(i1) * H;
+        float* dst = out.data() + static_cast<std::size_t>(r) * H;
+        for (int j = 0; j < H; ++j) {
+            const float v = w0 * p0[j] + w1 * p1[j];
+            dst[j] = v;
+            n0 += p0[j] * p0[j];
+            n1 += p1[j] * p1[j];
+            nm += v * v;
+        }
+        const float want = w0 * std::sqrt(n0) + w1 * std::sqrt(n1);
+        const float cur = std::sqrt(nm);
+        if (cur > 1e-8f && want > 0.0f) {
+            const float sc = want / cur;
+            for (int j = 0; j < H; ++j) dst[j] *= sc;
+        }
+    }
+    return out;
+}
+
+std::vector<float> Yue2::embed_codecs(const std::vector<int32_t>& codec_ids, int slots) const {
+    if (!loaded()) fail("not loaded");
+    if (codec_ids.empty()) fail("embed_codecs: empty codec array");
+    if (slots < 1 || slots > 64) fail("embed_codecs: slots must be 1..64");
+    const int n = static_cast<int>(codec_ids.size());
+    const int margin = std::min(25, n / 6);
+    const int lo = margin, hi = std::max(lo, n - 1 - margin);
+    std::vector<int32_t> picked(static_cast<std::size_t>(slots));
+    for (int r = 0; r < slots; ++r) {
+        const int idx = slots == 1 ? (lo + hi) / 2 : lo + (hi - lo) * r / (slots - 1);
+        const int32_t c = codec_ids[static_cast<std::size_t>(idx)];
+        if (c < 0 || c >= CODEC_SIZE) fail("embed_codecs: codec id outside 0..32767");
+        picked[static_cast<std::size_t>(r)] = c + CODEC_OFFSET;
+    }
+    std::vector<float> out = impl_->model.lookup_embed_rows(picked);
+    const float want = Yue2EmbedBasis::builtin_ref().target_rms;
+    const int H = kHiddenDim;
+    for (int r = 0; r < slots; ++r) {
+        float* row = out.data() + static_cast<std::size_t>(r) * H;
+        float ss = 0;
+        for (int j = 0; j < H; ++j) ss += row[j] * row[j];
+        const float cur = std::sqrt(ss);
+        if (cur > 1e-8f && want > 0.0f) {
+            const float sc = want / cur;
+            for (int j = 0; j < H; ++j) row[j] *= sc;
+        }
+    }
+    return out;
+}
+
 Yue2Plan Yue2::plan(const Yue2Params& p, const Yue2Callbacks& cb, const CancelCheck& cancel) const {
     if (!loaded()) fail("not loaded");
     return plan_impl(*impl_, p, cb, cancel, stage_uniform(p, std::make_shared<std::size_t>(0))).plan;
@@ -118,7 +193,7 @@ std::vector<int32_t> Yue2::semantic(const Yue2Params& p, const Yue2Plan& plan, c
     const float g = guidance(p);
     std::vector<int32_t> neg;
     if (g != 1.0f) neg = negative_prefix(p, enc, plan.abc_ids);
-    const StageHooks hooks = make_hooks(I.model, p, Yue2Stage::Semantic, cb);
+    const StageHooks hooks = make_hooks(I, p, Yue2Stage::Semantic, cb);
     TokenFn on_tok;
     if (cb.on_semantic) on_tok = [&](int32_t t, ArSession&) { cb.on_semantic(t - CODEC_OFFSET); };
     std::function<void(int, int)> prog;
@@ -146,8 +221,8 @@ std::vector<float> Yue2::synthesize(const Yue2Params& p, const Yue2Plan& plan, c
         const int frames = static_cast<int>(semantic.size());
         if (frames > 0) {
             const auto noise = song_noise(p, frames);
-            const StageHooks nh = make_hooks(I.model, p, Yue2Stage::Synthesize, cb);
-            const StageHooks ah = make_hooks(I.model, p, Yue2Stage::Semantic, Yue2Callbacks{});
+            const StageHooks nh = make_hooks(I, p, Yue2Stage::Synthesize, cb);
+            const StageHooks ah = make_hooks(I, p, Yue2Stage::Semantic, Yue2Callbacks{});
             std::vector<std::pair<int, int>> ranges;
             if (p.nar_chunk_frames > 0)
                 for (int a = 0; a < frames; a += p.nar_chunk_frames)

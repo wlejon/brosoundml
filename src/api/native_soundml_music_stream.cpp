@@ -654,4 +654,66 @@ Value yue2Stream(Value self, std::span<const Value> a) {
     return obj.get();
 }
 
+bool readTagEmbeds(Value obj, std::vector<float>& out, std::string& err) {
+    ev::Persistent v(ev::getProperty(obj, "tagEmbeds"));
+    if (ev::isUndefined(v.get()) || ev::isNull(v.get())) return true;
+    const std::vector<float> f = readFloat32Array(v.get());
+    if (f.empty() || f.size() % brosoundml::Yue2::kHiddenDim != 0) {
+        err = "tagEmbeds must be a Float32Array of K * 2048 floats (1 <= K <= 64)";
+        return false;
+    }
+    const std::size_t rows = f.size() / brosoundml::Yue2::kHiddenDim;
+    if (rows < 1 || rows > 64) {
+        err = "tagEmbeds must hold 1..64 rows";
+        return false;
+    }
+    out = f;
+    return true;
+}
+
+Value yue2EmbedTags(Value self, std::span<const Value> a) {
+    auto* w = yue2Of(self);
+    if (!w || !w->model || !w->model->loaded()) return ev::throwError("embedTags: model is not loaded");
+    if (!isStringArg(a, 0)) return ev::throwTypeError("embedTags(text, slots?): text string required");
+    const int slots = i32At(a, 1, 12);
+    if (slots < 0 || slots > 64) return ev::throwTypeError("embedTags: slots must be 0..64");
+    try {
+        return makeFloat32Array(w->model->embed_tags(strAt(a, 0), slots));
+    } catch (const std::exception& e) {
+        return ev::throwError(std::string("embedTags: ") + e.what());
+    }
+}
+
+Value yue2EmbedCodecs(Value self, std::span<const Value> a) {
+    auto* w = yue2Of(self);
+    if (!w || !w->model || !w->model->loaded()) return ev::throwError("embedCodecs: model is not loaded");
+    if (!hasArg(a, 0)) return ev::throwTypeError("embedCodecs(codecIds, slots?): Int32Array required");
+    const int slots = i32At(a, 1, 12);
+    if (slots < 1 || slots > 64) return ev::throwTypeError("embedCodecs: slots must be 1..64");
+    try {
+        return makeFloat32Array(w->model->embed_codecs(readInt32Array(a[0]), slots));
+    } catch (const std::exception& e) {
+        return ev::throwError(std::string("embedCodecs: ") + e.what());
+    }
+}
+
+Value embedBasis() {
+    const auto& b = brosoundml::Yue2EmbedBasis::builtin_ref();
+    ObjectBuilder o;
+    o.set("hidden", static_cast<double>(b.hidden));
+    o.set("defaultSlots", static_cast<double>(b.default_slots));
+    o.set("targetRms", static_cast<double>(b.target_rms));
+    {
+        ev::Persistent m(makeFloat32Array(b.mean));
+        o.set("mean", m.get());
+    }
+    {
+        ev::Persistent arr(hostArrayOf(b.pcs.size(), [&](size_t i) -> Value {
+            return makeFloat32Array(b.pcs[i]);
+        }));
+        o.set("pcs", arr.get());
+    }
+    return o.get();
+}
+
 }  // namespace brosoundml::api::music

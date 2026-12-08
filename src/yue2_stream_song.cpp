@@ -438,7 +438,15 @@ void Yue2Stream::Impl::set_ar_steer(Song& s, const std::map<std::string, float>&
     StageHooks& h = s.ar_hooks;
     h.hooks.steer.assign(m.config().layers, {});
     h.hooks.capture.assign(m.config().layers, 0);
+    h.hooks.embed_patch = brotensor::Tensor{};
+    h.hooks.embed_pos0 = 0;
     h.active = false;
+    if (!s.p.tag_embeds.empty()) {
+        const Encode enc = [&](const std::string& str) { return core.encode(str); };
+        h.hooks.embed_pos0 = tag_embed_pos0(s.p, enc);
+        h.hooks.embed_patch = m.make_embed_patch(s.p.tag_embeds);
+        h.active = true;
+    }
     for (const auto& [name, scale] : scales) {
         const Yue2SemanticAxis* a = opt.directions.axis(name);
         if (!a || scale == 0 || a->layer < 0 || a->layer >= m.config().layers) continue;

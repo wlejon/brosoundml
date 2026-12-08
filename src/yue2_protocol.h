@@ -84,6 +84,9 @@ using Encode = std::function<std::vector<int32_t>(const std::string&)>;
 // MUSIC_START (semantic), or ABC_START ABC_END MUSIC_START for cot = Off.
 std::vector<int32_t> token_prefix(const Yue2Params& p, const Encode& enc,
                                   const std::vector<int32_t>* abc_ids);
+// Starting token position of the continuous [Tags] embedding slot when
+// !p.tag_embeds.empty() (returns -1 when tag_embeds is empty).
+int tag_embed_pos0(const Yue2Params& p, const Encode& enc);
 std::vector<int32_t> negative_prefix(const Yue2Params& p, const Encode& enc,
                                      const std::vector<int32_t>& abc_ids);
 

@@ -73,6 +73,7 @@ bool readTarget(Value v, brosoundml::Yue2EndlessTarget& t, std::string& err) {
     if (!readText(o.get(), "style", t.style, err) || !readText(o.get(), "score", t.score, err) ||
         !readText(o.get(), "vocalise", t.vocalise, err) || !readText(o.get(), "tag", t.tag, err))
         return false;
+    if (!readTagEmbeds(o.get(), t.tag_embeds, err)) return false;
     {
         ev::Persistent k(ev::getProperty(o.get(), "knobs"));
         if (ev::isObject(k.get())) readKnobs(k.get(), t.knobs);

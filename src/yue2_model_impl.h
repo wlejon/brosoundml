@@ -106,7 +106,7 @@ struct RowScratch {
 // AR output).
 void ar_rows(const ModelWeights& w, RowScratch& sc, const int32_t* ids, int n, int pos0,
              std::vector<bt::Tensor>& K, std::vector<bt::Tensor>& V, bool kv_only,
-             const LayerHooks* hooks = nullptr, bool capture = true);
+             const LayerHooks* hooks = nullptr, bool capture = true, bool patch_embed = true);
 
 struct ArSession {
     int B = 1, cap = 0;
