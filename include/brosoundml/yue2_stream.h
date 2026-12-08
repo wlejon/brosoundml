@@ -106,10 +106,12 @@ struct Yue2Knobs {
     float texture = 0;       // NAR layer 21           [-2, 2]
     float percussion = 0;    // NAR layer 9            [-6, 6]  onsets
     // Semantic steers by axis name (Yue2Directions::semantic): "arrangement"
-    // (energy, AR layer 21, [-2, 1], a real arrangement change) and the style
-    // axes "density" (full band + / sparse -) and "timbre" (bright + / warm
-    // -), AR layer 24, [-1.5, 1]. Absent = 0; clamp() drops unknown names
-    // and zeros.
+    // (energy, AR layer 21, [-2, 1], a real arrangement change), "density"
+    // (full band + / sparse -, AR L24, [-1.5, 1]), "timbre" (bright + / warm -,
+    // AR L24, [-1.5, 1]), "groove" (tight groove + / floating drift -, AR L21,
+    // [-1.5, 1]), "valence" (uplifting major + / melancholic minor -, AR L24,
+    // [-1.5, 1]), and "electronic" (synth/electronic + / acoustic -, AR L21,
+    // [-1.5, 1.5]). Absent = 0; clamp() drops unknown names and zeros.
     std::map<std::string, float> semantic;
     float get(const std::string& axis) const;
     void set(const std::string& axis, float v);

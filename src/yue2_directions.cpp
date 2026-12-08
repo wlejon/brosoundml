@@ -269,6 +269,17 @@ Yue2Directions Yue2Directions::builtin() {
     // tempo is the plan's Q: header, so it is not an axis.
     d.semantic.push_back({"density", 24, decode(kSemantic_density_L24, 2048), -1.5f, 1.0f});
     d.semantic.push_back({"timbre", 24, decode(kSemantic_timbre_L24, 2048), -1.5f, 1.0f});
+    // Radio calibration axes (yue2-research/calibrate_radio_axes.py: 4 neutral
+    // instrumental bases x 2 seeds, verified on held-out soul + bossa nova):
+    //   groove      AR L21 [-1.5, 1.0]  tight groove (+) vs floating ambient (-)
+    //               (LOGO 1.00, d' 4.40, cos(timbre) 0.06; flat_x spikes past +1)
+    //   valence     AR L24 [-1.5, 1.0]  uplifting major (+) vs melancholic minor (-)
+    //               (LOGO 1.00, consistency 0.375, cos(timbre) 0.12; cap +1)
+    //   electronic  AR L21 [-1.5, 1.5]  electronic/synth (+) vs acoustic/organic (-)
+    //               (d' 3.00, cos(timbre) 0.00; break-free across [-1.5, +1.5])
+    d.semantic.push_back({"groove", 21, decode(kSemantic_groove_L21, 2048), -1.5f, 1.0f});
+    d.semantic.push_back({"valence", 24, decode(kSemantic_valence_L24, 2048), -1.5f, 1.0f});
+    d.semantic.push_back({"electronic", 21, decode(kSemantic_electronic_L21, 2048), -1.5f, 1.5f});
     return d;
 }
 
