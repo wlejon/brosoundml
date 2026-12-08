@@ -110,12 +110,12 @@ void Yue2Endless::Impl::planned(const Line& l, int k, const std::string& tag) {
 // ─── plans and params ───────────────────────────────────────────────────────
 
 const Yue2Plan& Yue2Endless::Impl::plan_for(const Yue2EndlessTarget& t) {
-    const std::string key = t.style + '\x1f' + t.score;
+    const std::string key = t.style + '\x1f' + t.score + '\x1f' + t.vocalise;
     auto it = plans.find(key);
     if (it != plans.end()) return it->second;
     Yue2Params p;
     p.style = t.style;
-    p.lyrics = kYue2Instrumental;
+    p.lyrics = t.vocalise.empty() ? kYue2Instrumental : t.vocalise;
     p.abc = t.score;
     p.cot = t.score.empty() ? Yue2Cot::Off : Yue2Cot::Full;
     p.seed = 1;
@@ -128,7 +128,7 @@ const Yue2Plan& Yue2Endless::Impl::plan_for(const Yue2EndlessTarget& t) {
 Yue2Params Yue2Endless::Impl::params_for(const Yue2EndlessTarget& t, std::uint64_t seed, bool ar) const {
     Yue2Params p;
     p.style = t.style;
-    p.lyrics = kYue2Instrumental;
+    p.lyrics = t.vocalise.empty() ? kYue2Instrumental : t.vocalise;
     p.abc = t.score;
     p.cot = t.score.empty() ? Yue2Cot::Off : Yue2Cot::Full;
     p.seed = seed;

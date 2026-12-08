@@ -277,15 +277,48 @@ Separation HtDemucs::Impl::separate(const StereoAudio& audio, const SeparateOpti
     bt::scale_inplace(xn, static_cast<float>(1.0 / sd));
 
     // apply_model(split=True): segments every `stride`, each centred in its
-    // padded context; triangular weights, normalised by their sum.
+    // padded context; triangular weights, normalised by their sum. When
+    // `shifts > 0`, reflect-pad by `max_shift` and average `shifts` time-shifted
+    // passes (Demucs v4 equivariant shift trick for cleaner transients/less bleed).
+    const double overlap = opts.overlap > 0.0 ? std::clamp(opts.overlap, 0.0, 0.85) : cfg.overlap;
     const int seg = cfg.segment_samples;
-    const int stride = static_cast<int>((1.0 - cfg.overlap) * seg);
+    const int stride = std::max(1, static_cast<int>((1.0 - overlap) * seg));
+    const int max_batch = opts.max_batch > 0 ? opts.max_batch : 2;
+    const int nshifts = std::clamp(opts.shifts, 0, 10);
+    const int max_shift = nshifts > 0 && L > 1
+        ? std::min(L - 1, static_cast<int>(std::lround(std::clamp(opts.max_shift_seconds, 0.05, 2.0) * msr)))
+        : 0;
+    const int passes = max_shift > 0 ? nshifts : 1;
+    const int Ls = max_shift > 0 ? L + max_shift : L;
+
+    // Reflect-padded input for shift passes (built once on host, uploaded once).
+    bt::Tensor xp;
+    if (max_shift > 0) {
+        const std::vector<float> hxn = download(xn);
+        const int Lpad = L + 2 * max_shift;
+        std::vector<float> hxp(static_cast<std::size_t>(2) * Lpad);
+        auto reflect_idx = [&](int t) {
+            int i = t - max_shift;
+            while (i < 0 || i >= L) {
+                if (i < 0) i = -i;
+                if (i >= L) i = 2 * (L - 1) - i;
+            }
+            return i;
+        };
+        for (int ch = 0; ch < 2; ++ch) {
+            const float* src = hxn.data() + static_cast<std::size_t>(ch) * L;
+            float* dst = hxp.data() + static_cast<std::size_t>(ch) * Lpad;
+            for (int t = 0; t < Lpad; ++t) dst[t] = src[reflect_idx(t)];
+        }
+        xp = bt::Tensor::from_host_on(dev, hxp.data(), 2, Lpad);
+    }
+
     struct Chunk { int offset, length, start, trim; };
     std::vector<Chunk> chunks;
-    for (int off = 0; off < L; off += stride) {
+    for (int off = 0; off < Ls; off += stride) {
         Chunk c;
         c.offset = off;
-        c.length = std::min(L - off, seg);
+        c.length = std::min(Ls - off, seg);
         const int delta = seg - c.length;
         c.start = off - delta / 2;
         c.trim = delta / 2;
@@ -294,28 +327,13 @@ Separation HtDemucs::Impl::separate(const StereoAudio& audio, const SeparateOpti
     std::vector<float> weight(seg);
     const float wmax = static_cast<float>(seg - seg / 2);
     for (int t = 0; t < seg; ++t) weight[t] = static_cast<float>(t < seg / 2 ? t + 1 : seg - t) / wmax;
-    std::vector<double> wsum(L, 0.0);
+    std::vector<double> wsum(Ls, 0.0);
     for (const Chunk& c : chunks)
         for (int t = 0; t < c.length; ++t) wsum[c.offset + t] += weight[t];
 
-    // Padded segment inputs (built once, shared by every stem's network).
     const int nseg = static_cast<int>(chunks.size());
-    const int max_batch = opts.max_batch > 0 ? opts.max_batch : 2;
-    std::vector<bt::Tensor> batches;
-    std::vector<int> batch_n;
-    for (int b0 = 0; b0 < nseg; b0 += max_batch) {
-        const int nb = std::min(max_batch, nseg - b0);
-        bt::Tensor m = bt::Tensor::zeros_on(dev, nb, 2 * seg);
-        for (int b = 0; b < nb; ++b) {
-            const Chunk& c = chunks[b0 + b];
-            const int lo = std::max(0, c.start), hi = std::min(L, c.start + seg);
-            if (hi > lo)
-                bt::copy_d2d_strided(xn, lo, L, m, b * 2 * seg + (lo - c.start), seg, hi - lo, 2);
-        }
-        batches.push_back(std::move(m));
-        batch_n.push_back(nb);
-    }
-    // Per-chunk normalised weights, (2, length) each.
+    const int nbatches = (nseg + max_batch - 1) / max_batch;
+    // Per-chunk normalised weights, (2, length) each (shared across shifts and stems).
     std::vector<bt::Tensor> wn(nseg);
     for (int i = 0; i < nseg; ++i) {
         const Chunk& c = chunks[i];
@@ -326,39 +344,83 @@ Separation HtDemucs::Impl::separate(const StereoAudio& audio, const SeparateOpti
     }
 
     Separation out;
-    const int total = static_cast<int>(stems.size() * batches.size());
+    const int total = static_cast<int>(passes * stems.size() * nbatches);
     int done = 0;
+    const int S = static_cast<int>(cfg.sources.size());
+    std::vector<bt::Tensor> stem_acc(stems.size());
+    for (std::size_t k = 0; k < stems.size(); ++k) stem_acc[k] = bt::Tensor::zeros_on(dev, 2, L);
+
+    for (int sh = 0; sh < passes; ++sh) {
+        const int offset = max_shift > 0
+            ? (passes == 1 ? max_shift / 2 : static_cast<int>((static_cast<std::int64_t>(sh) * max_shift) / passes))
+            : 0;
+        const bt::Tensor* xin = &xn;
+        bt::Tensor xshift;
+        if (max_shift > 0) {
+            htd::slice_cols(xp, offset, Ls, xshift);
+            xin = &xshift;
+        }
+        // Padded segment inputs (built once per shift, shared by every stem's network).
+        std::vector<bt::Tensor> batches;
+        std::vector<int> batch_n;
+        batches.reserve(nbatches);
+        batch_n.reserve(nbatches);
+        for (int b0 = 0; b0 < nseg; b0 += max_batch) {
+            const int nb = std::min(max_batch, nseg - b0);
+            bt::Tensor m = bt::Tensor::zeros_on(dev, nb, 2 * seg);
+            for (int b = 0; b < nb; ++b) {
+                const Chunk& c = chunks[b0 + b];
+                const int lo = std::max(0, c.start), hi = std::min(Ls, c.start + seg);
+                if (hi > lo)
+                    bt::copy_d2d_strided(*xin, lo, Ls, m, b * 2 * seg + (lo - c.start), seg, hi - lo, 2);
+            }
+            batches.push_back(std::move(m));
+            batch_n.push_back(nb);
+        }
+        bt::Tensor y, tmp = bt::Tensor::empty_on(dev, 2, Ls), wfull = bt::Tensor::empty_on(dev, 2, Ls);
+        for (std::size_t ki = 0; ki < stems.size(); ++ki) {
+            const int si = stems[ki];
+            const htd::Net& net = *nets[si];
+            bt::Tensor acc = bt::Tensor::zeros_on(dev, 2, Ls);
+            int c0 = 0;
+            for (std::size_t bi = 0; bi < batches.size(); ++bi) {
+                if (opts.cancel && opts.cancel()) {
+                    out.cancelled = true;
+                    out.names.clear();
+                    out.stems.clear();
+                    return out;
+                }
+                const int nb = batch_n[bi];
+                net.forward(batches[bi], nb, y);   // (nb, S*2*seg)
+                for (int b = 0; b < nb; ++b) {
+                    const Chunk& c = chunks[c0 + b];
+                    tmp.zero();
+                    wfull.zero();
+                    bt::copy_d2d_strided(y, (b * S + si) * 2 * seg + c.trim, seg, tmp, c.offset, Ls, c.length, 2);
+                    bt::copy_d2d_strided(wn[c0 + b], 0, c.length, wfull, c.offset, Ls, c.length, 2);
+                    bt::mul_inplace(tmp, wfull);
+                    bt::add_inplace(acc, tmp);
+                }
+                c0 += nb;
+                drain(dev, opts.wait);
+                ++done;
+                if (opts.on_progress) opts.on_progress(done, total);
+            }
+            if (max_shift > 0) {
+                bt::Tensor aligned;
+                htd::slice_cols(acc, max_shift - offset, L, aligned);
+                bt::axpby_inplace(stem_acc[ki], aligned, 1.0f, 1.0f / static_cast<float>(passes));
+            } else {
+                stem_acc[ki] = std::move(acc);
+            }
+        }
+    }
+
     std::unique_ptr<Resampler> back;
     if (sr != msr) back = std::make_unique<Resampler>(dev, msr, sr);
-    const int S = static_cast<int>(cfg.sources.size());
-    for (int si : stems) {
-        const htd::Net& net = *nets[si];
-        bt::Tensor acc = bt::Tensor::zeros_on(dev, 2, L);
-        bt::Tensor y, tmp = bt::Tensor::empty_on(dev, 2, L), wfull = bt::Tensor::empty_on(dev, 2, L);
-        int c0 = 0;
-        for (std::size_t bi = 0; bi < batches.size(); ++bi) {
-            if (opts.cancel && opts.cancel()) {
-                out.cancelled = true;
-                out.names.clear();
-                out.stems.clear();
-                return out;
-            }
-            const int nb = batch_n[bi];
-            net.forward(batches[bi], nb, y);   // (nb, S*2*seg)
-            for (int b = 0; b < nb; ++b) {
-                const Chunk& c = chunks[c0 + b];
-                tmp.zero();
-                wfull.zero();
-                bt::copy_d2d_strided(y, (b * S + si) * 2 * seg + c.trim, seg, tmp, c.offset, L, c.length, 2);
-                bt::copy_d2d_strided(wn[c0 + b], 0, c.length, wfull, c.offset, L, c.length, 2);
-                bt::mul_inplace(tmp, wfull);
-                bt::add_inplace(acc, tmp);
-            }
-            c0 += nb;
-            drain(dev, opts.wait);
-            ++done;
-            if (opts.on_progress) opts.on_progress(done, total);
-        }
+    for (std::size_t ki = 0; ki < stems.size(); ++ki) {
+        const int si = stems[ki];
+        bt::Tensor& acc = stem_acc[ki];
         bt::scale_inplace(acc, static_cast<float>(sd));
         bt::add_scalar_inplace(acc, static_cast<float>(mu));
         bt::Tensor res;

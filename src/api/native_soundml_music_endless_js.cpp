@@ -29,6 +29,7 @@ const char* kindName(Yue2EndlessEvent::Kind k) {
         case K::Committed: return "committed";
         case K::Discarded: return "discarded";
         case K::Knobs: return "knobs";
+        case K::Saved: return "saved";
         case K::Error: return "error";
         case K::Done: return "done";
     }
@@ -70,7 +71,7 @@ bool readTarget(Value v, brosoundml::Yue2EndlessTarget& t, std::string& err) {
         }
     }
     if (!readText(o.get(), "style", t.style, err) || !readText(o.get(), "score", t.score, err) ||
-        !readText(o.get(), "tag", t.tag, err))
+        !readText(o.get(), "vocalise", t.vocalise, err) || !readText(o.get(), "tag", t.tag, err))
         return false;
     {
         ev::Persistent k(ev::getProperty(o.get(), "knobs"));
@@ -87,6 +88,8 @@ Value makeTarget(const brosoundml::Yue2EndlessTarget& t) {
     o.set("style", t.style);
     if (t.score.empty()) o.set("score", ev::null());
     else o.set("score", t.score);
+    if (t.vocalise.empty()) o.set("vocalise", ev::null());
+    else o.set("vocalise", t.vocalise);
     {
         ev::Persistent k(makeKnobs(t.knobs));
         o.set("knobs", k.get());
@@ -159,6 +162,7 @@ bool readEndlessOptions(Value v, brosoundml::Yue2EndlessOptions& o, std::string&
     getIntOpt(r.get(), "maxChunks", o.max_chunks);
     getIntOpt(r.get(), "maxBranches", o.max_branches);
     readSeconds(r.get(), "branchFadeSeconds", o.branch_fade_seconds);
+    readSeconds(r.get(), "keepSeconds", o.keep_seconds);
     getBoolOpt(r.get(), "chunkData", o.chunk_data);
     {
         ev::Persistent t(ev::getProperty(r.get(), "target"));

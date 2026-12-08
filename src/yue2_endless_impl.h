@@ -63,12 +63,15 @@ struct Line {
 };
 
 struct Command {
-    enum class Kind { Target, Path, Knobs, Branch, Commit, Discard };
+    enum class Kind { Target, Path, Knobs, Branch, Commit, Discard, SaveClip };
     Kind kind = Kind::Target;
     Yue2EndlessTarget target;
     std::vector<Yue2EndlessTarget> path;
     Yue2Knobs knobs;
     int id = 0;
+    double seconds = 0;
+    std::string text;
+    int bits = 16;
 };
 
 }  // namespace endless
@@ -87,6 +90,7 @@ struct Yue2Endless::Impl {
 
     // ── controls ──
     mutable std::mutex mu;
+    mutable std::mutex audio_mu;             // guards L / R / prog_base for get_recent_audio / save_clip
     std::condition_variable cv;
     std::deque<endless::Command> commands;
     std::atomic<std::int64_t> playhead{0};
@@ -196,6 +200,8 @@ struct Yue2Endless::Impl {
     void set_energy(int frame, float value);
     void redecode_from(int frame);
     void trim();
+    std::optional<StereoAudio> get_recent_audio(double seconds) const;
+    void save_clip(double seconds, const std::string& path, int bits = 16);
 };
 
 }  // namespace brosoundml

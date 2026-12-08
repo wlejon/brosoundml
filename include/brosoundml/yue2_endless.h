@@ -67,6 +67,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -78,10 +79,13 @@ inline constexpr const char* kYue2Instrumental = "[Intro]\n\n[Instrumental]\n\n[
 struct Yue2EndlessTarget {
     std::string style;          // "[Tags]" text
     std::string score;          // ABC; empty = none (cot off). Under a score the chunks carry it (cot full)
+    std::string vocalise;       // optional wordless vocalise sheet; empty = kYue2Instrumental
     Yue2Knobs knobs;            // clamped
     std::string tag;            // the caller's label, echoed
     double at = -1;             // program seconds (path entries); < 0 = now
-    bool same_music(const Yue2EndlessTarget& o) const { return style == o.style && score == o.score; }
+    bool same_music(const Yue2EndlessTarget& o) const {
+        return style == o.style && score == o.score && vocalise == o.vocalise;
+    }
 };
 
 enum class Yue2ChangeMode {
@@ -118,6 +122,9 @@ struct Yue2EndlessOptions {
     int max_chunks = 0;                 // 0 = endless (paced only); unpaced renders this many
     int max_branches = 2;               // 0..3
     double branch_fade_seconds = 1.0;   // a commit past its fork crossfades over this long (0.1..4)
+    // Rolling program audio retained behind the playhead for save_clip() /
+    // get_recent_audio() (0..600 s; ~23 MB per minute). 0 = trim immediately.
+    double keep_seconds = 0.0;
     // Each chunk's tokens and latents on its Sampled / Built events (the
     // harness check and offline renders; the paced player needs neither).
     bool chunk_data = false;
@@ -166,6 +173,7 @@ struct Yue2EndlessEvent {
         Committed,    // a branch made the main line: branch, chunk = the boundary, value = fade seconds (0 = seamless)
         Discarded,    // a branch dropped: branch, text = why
         Knobs,        // set_knobs(): text = which moved; energy from `sample`, the rest from `chunk`
+        Saved,        // save_clip(): text = path (or error), seconds = duration, value = 1 (ok) or -1 (failed)
         Error,        // text = the message
         Done,         // unpaced: max_chunks played out
     };
@@ -234,6 +242,11 @@ public:
     int branch(const Yue2EndlessTarget& target, std::vector<Yue2EndlessTarget> path = {});
     void commit_branch(int id);
     void discard_branch(int id);
+    // Write up to the last `seconds` of retained program audio to `path`
+    // (16/24/32-bit WAV). Requires keep_seconds > 0. A Saved event follows.
+    void save_clip(double seconds, const std::string& path, int bits = 16);
+    // Thread-safe in-memory copy of up to the last `seconds` of retained audio.
+    std::optional<StereoAudio> get_recent_audio(double seconds) const;
     void stop();
 
     // The worker: until stop(), or (unpaced) until max_chunks are handed out.

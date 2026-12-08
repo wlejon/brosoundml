@@ -91,25 +91,28 @@ bool Yue2Endless::Impl::decode_tile(int max_frames) {
     const double sec = std::chrono::duration<double>(Clock::now() - t0).count();
     est_decode = 0.9 * est_decode + 0.1 * sec * (static_cast<double>(C) / std::max(1, e - f));
     const std::int64_t at = static_cast<std::int64_t>(f) * kR;
-    const std::size_t off = static_cast<std::size_t>(at - prog_base), n = static_cast<std::size_t>(a.frames);
-    const std::size_t had = L.size();
-    if (L.size() < off + n) {
-        L.resize(off + n, 0.0f);
-        R.resize(off + n, 0.0f);
-    }
-    const std::size_t xf = xf_at >= prog_base ? static_cast<std::size_t>(xf_at - prog_base) : SIZE_MAX;
-    for (std::size_t i = 0; i < n; ++i) {
-        const std::size_t j = off + i;
-        float l = a.channel(0)[i], r = a.channel(1)[i];
-        if (xf != SIZE_MAX && j >= xf && j < xf + kXf && j < had) {
-            const float w = (static_cast<float>(j - xf) + 0.5f) / static_cast<float>(kXf);
-            l = L[j] * (1 - w) + l * w;
-            r = R[j] * (1 - w) + r * w;
+    {
+        std::lock_guard<std::mutex> lk(audio_mu);
+        const std::size_t off = static_cast<std::size_t>(at - prog_base), n = static_cast<std::size_t>(a.frames);
+        const std::size_t had = L.size();
+        if (L.size() < off + n) {
+            L.resize(off + n, 0.0f);
+            R.resize(off + n, 0.0f);
         }
-        L[j] = l;
-        R[j] = r;
+        const std::size_t xf = xf_at >= prog_base ? static_cast<std::size_t>(xf_at - prog_base) : SIZE_MAX;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::size_t j = off + i;
+            float l = a.channel(0)[i], r = a.channel(1)[i];
+            if (xf != SIZE_MAX && j >= xf && j < xf + kXf && j < had) {
+                const float w = (static_cast<float>(j - xf) + 0.5f) / static_cast<float>(kXf);
+                l = L[j] * (1 - w) + l * w;
+                r = R[j] * (1 - w) + r * w;
+            }
+            L[j] = l;
+            R[j] = r;
+        }
+        if (xf != SIZE_MAX && off + n >= xf + kXf) xf_at = -1;
     }
-    if (xf != SIZE_MAX && off + n >= xf + kXf) xf_at = -1;
     // Samples past the decode frontier are old (a re-decode): kept only for its crossfade.
     dec_frame = e;
     return true;
@@ -156,13 +159,15 @@ void Yue2Endless::Impl::emit() {
 }
 
 void Yue2Endless::Impl::trim() {
-    // Program samples handed out are not needed again.
-    const std::int64_t keep = emitted - kSr;
+    // Retain up to keep_seconds behind the playhead/emitted frontier for save_clip().
+    const std::int64_t keep_samples = static_cast<std::int64_t>(std::max(1.0, opt.keep_seconds + 1.0) * kSr);
+    const std::int64_t keep = std::max<std::int64_t>(0, emitted - keep_samples);
     if (keep - prog_base > 20 * kSr) {
-        const std::size_t n = static_cast<std::size_t>(keep - prog_base);
+        std::lock_guard<std::mutex> lk(audio_mu);
+        const std::size_t n = static_cast<std::size_t>(std::min<std::int64_t>(keep - prog_base, static_cast<std::int64_t>(L.size())));
         L.erase(L.begin(), L.begin() + static_cast<std::ptrdiff_t>(n));
         R.erase(R.begin(), R.begin() + static_cast<std::ptrdiff_t>(n));
-        prog_base = keep;
+        prog_base += static_cast<std::int64_t>(n);
     }
     // Latents: a render needs nar_left frames before the first unrendered
     // chunk, the decoder its halo before the decode frontier.
@@ -221,6 +226,48 @@ void Yue2Endless::Impl::service(bool light) {
     service_end = Clock::now();
     service_end_lead = opt.paced ? static_cast<double>(emitted - playhead.load()) / kSr : 0.0;
     in_service = false;
+}
+
+std::optional<StereoAudio> Yue2Endless::Impl::get_recent_audio(double seconds) const {
+    if (!(seconds > 0.0)) return std::nullopt;
+    std::lock_guard<std::mutex> lk(audio_mu);
+    const std::int64_t top = std::min<std::int64_t>(
+        opt.paced ? std::max(playhead.load(), emitted) : emitted,
+        prog_base + static_cast<std::int64_t>(L.size()));
+    const std::int64_t want = static_cast<std::int64_t>(std::llround(seconds * kSr));
+    const std::int64_t start = std::max(prog_base, top - want);
+    if (top <= start) return std::nullopt;
+    const std::size_t off = static_cast<std::size_t>(start - prog_base);
+    const std::size_t n = static_cast<std::size_t>(top - start);
+    StereoAudio a;
+    a.channels = 2;
+    a.sample_rate = kSr;
+    a.frames = static_cast<int>(n);
+    a.samples.resize(2 * n);
+    std::copy_n(L.begin() + static_cast<std::ptrdiff_t>(off), n, a.samples.begin());
+    std::copy_n(R.begin() + static_cast<std::ptrdiff_t>(off), n, a.samples.begin() + static_cast<std::ptrdiff_t>(n));
+    return a;
+}
+
+void Yue2Endless::Impl::save_clip(double seconds, const std::string& path, int bits) {
+    Yue2EndlessEvent e{Yue2EndlessEvent::Kind::Saved};
+    e.value = -1;
+    auto audio = get_recent_audio(seconds);
+    if (!audio || audio->frames <= 0) {
+        e.text = "no audio retained yet (set keepSeconds > 0)";
+        event(e);
+        return;
+    }
+    try {
+        audio->write_wav(path, bits);
+        e.text = path;
+        e.sample = opt.paced ? playhead.load() : emitted;
+        e.seconds = audio->duration_seconds();
+        e.value = 1;
+    } catch (const std::exception& ex) {
+        e.text = ex.what();
+    }
+    event(e);
 }
 
 }  // namespace brosoundml

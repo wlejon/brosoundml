@@ -38,10 +38,11 @@ void Yue2Stream::Impl::start_song(Song& s, Yue2Song req) {
     s.p.steer.clear();      // the knobs steer
     s.p.capture = Yue2Capture{};
     s.queued_at = StreamClock::now();
-    s.off_tail = knobs.energy;
-    s.nar21 = knobs.texture;
-    s.nar9 = knobs.percussion;
-    s.ar = knobs.semantic;
+    const Yue2Knobs k = s.req.knobs ? Yue2Knobs::clamp(*s.req.knobs, opt.directions) : knobs;
+    s.off_tail = k.energy;
+    s.nar21 = k.texture;
+    s.nar9 = k.percussion;
+    s.ar = k.semantic;
     s.limit = opt.preview_seconds > 0 ? std::max(50, static_cast<int>(std::lround(opt.preview_seconds * 25.0))) : -1;
 }
 
@@ -209,8 +210,11 @@ void Yue2Stream::Impl::semantic_step(Song& s, int n) {
             finish(true);
             break;
         }
-        s.tokens.push_back(tok);
-        s.codec.push_back(tok - CODEC_OFFSET);
+        {
+            std::lock_guard<std::mutex> lk(data_mu);
+            s.tokens.push_back(tok);
+            s.codec.push_back(tok - CODEC_OFFSET);
+        }
         if (step + 1 < s.sampling.max_tokens) m.ar_step(*s.sess, tok);
         if (k % 8 == 7) service();
     }
@@ -282,7 +286,8 @@ double Yue2Stream::Impl::ahead_budget(const Song& s) const {
 }
 
 double Yue2Stream::Impl::whole_seconds(const Song& s, int frames) const {
-    return 1.5 * nar_spfs * (frames + opt.left) * std::max(1, s.p.ode_steps) + 2.0;   // + the opening's decode
+    const int steps = (s.limit >= 0 && opt.preview_ode_steps > 0) ? opt.preview_ode_steps : s.p.ode_steps;
+    return 1.5 * nar_spfs * (frames + opt.left) * std::max(1, steps) + 2.0;   // + the opening's decode
 }
 
 void Yue2Stream::Impl::solve_window(Song& s, int a, int b) {
@@ -321,7 +326,7 @@ void Yue2Stream::Impl::solve_window(Song& s, int a, int b) {
         auto chunk = m.nar_chunk(ar, F, o);
         work("window: step", &s);
         const bool whole = b - a > *std::max_element(opt.windows.begin(), opt.windows.end()) + 25;
-        const int steps = s.p.ode_steps;
+        const int steps = (s.limit >= 0 && opt.preview_ode_steps > 0) ? opt.preview_ode_steps : s.p.ode_steps;
         out = m.nar_solve(*chunk, s.noise.data() + static_cast<std::size_t>(lo) * D, steps, preemptible(whole),
                           [&](int done) { if (done == steps) work("window: readback", &s); },
                           a > lo ? s.lat.data() + static_cast<std::size_t>(lo) * D : nullptr, a - lo);
@@ -331,14 +336,17 @@ void Yue2Stream::Impl::solve_window(Song& s, int a, int b) {
     // The conditions may have moved while it solved (a knob re-solve from
     // earlier than a): then this window is stale.
     if (s.gen != gen0 || s.lat_valid != valid0) return;
-    if (static_cast<int>(s.lat.size() / D) < b) {
-        s.lat.resize(static_cast<std::size_t>(b) * D, 0.0f);
-        s.off.resize(b, s.off_tail);
+    {
+        std::lock_guard<std::mutex> lk(data_mu);
+        if (static_cast<int>(s.lat.size() / D) < b) {
+            s.lat.resize(static_cast<std::size_t>(b) * D, 0.0f);
+            s.off.resize(b, s.off_tail);
+        }
+        std::copy(out.begin() + static_cast<std::size_t>(a - lo) * D, out.begin() + static_cast<std::size_t>(b - lo) * D,
+                  s.lat.begin() + static_cast<std::size_t>(a) * D);
+        s.lat_valid = b;
+        s.lat_extent = std::max(s.lat_extent, b);
     }
-    std::copy(out.begin() + static_cast<std::size_t>(a - lo) * D, out.begin() + static_cast<std::size_t>(b - lo) * D,
-              s.lat.begin() + static_cast<std::size_t>(a) * D);
-    s.lat_valid = b;
-    s.lat_extent = std::max(s.lat_extent, b);
     ++s.win_k;
     // Mean latent norm as decoded (offset included): the break meter.
     double norm = 0;
@@ -362,7 +370,8 @@ void Yue2Stream::Impl::solve_window(Song& s, int a, int b) {
     e.seconds = since(t0);
     e.value = norm;
     // Service work done inside the solve is counted too (a conservative rate).
-    nar_spfs = e.seconds / (static_cast<double>(F) * std::max(1, s.p.ode_steps));
+    const int used_steps = (s.limit >= 0 && opt.preview_ode_steps > 0) ? opt.preview_ode_steps : s.p.ode_steps;
+    nar_spfs = e.seconds / (static_cast<double>(F) * std::max(1, used_steps));
     event(e);
     if (norm < 6.5 || norm > 9.5) {
         Yue2StreamEvent w{Yue2StreamEvent::Kind::BreakWarning};
@@ -397,6 +406,7 @@ bool Yue2Stream::Impl::decode_tile(Song& s, int max_frames, bool whole) {
                 s.lat[static_cast<std::size_t>(fr) * D + d] + s.off[fr] * opt.directions.latent[d];
     const StereoAudio a = vae.decode_span(z.data(), h0 - l0, f - l0, e - l0, complete && e == T && h0 == T);
     const std::size_t at = static_cast<std::size_t>(f) * R, n = static_cast<std::size_t>(a.frames);
+    std::lock_guard<std::mutex> lk(data_mu);
     const std::size_t had = s.L.size();
     if (s.L.size() < at + n) {
         s.L.resize(at + n, 0.0f);

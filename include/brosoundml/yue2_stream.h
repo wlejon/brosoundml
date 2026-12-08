@@ -68,6 +68,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -123,6 +124,7 @@ struct Yue2Song {
     Yue2Params params;              // style, lyrics, cot, seed, sampling, ode_steps; params.steer is ignored (knobs)
     std::vector<int32_t> semantic;  // non-empty: these codec ids (0..32767) instead of the AR stage (offline renders)
     std::string tag;                // the caller's label, echoed in events
+    std::optional<Yue2Knobs> knobs; // optional per-song knob override (else the stream's current knobs)
 };
 
 struct Yue2StreamOptions {
@@ -143,6 +145,11 @@ struct Yue2StreamOptions {
     // where its audio ends, seamlessly; auto_full does it for every song as
     // it goes on air. 0 = whole songs.
     double preview_seconds = 0;
+    // Preview ODE steps (> 0): while a song is still a preview, solve NAR
+    // windows with this many steps (e.g. 16 for faster skip scanning); once
+    // make_full() continues it, use the song's params.ode_steps (e.g. 32).
+    // 0 = always use params.ode_steps.
+    int preview_ode_steps = 0;
     bool auto_full = false;
     // The playing song is built first only until its solved audio runs this
     // far past the audio handed out; beyond that the songs ahead are built
@@ -274,9 +281,18 @@ public:
 
     // Controls: any thread, never block on the model.
     void enqueue(Yue2Song song);
+    // Insert right after the playing song (or at the front if idle), so it
+    // plays next on skip or song end.
+    void enqueue_next(Yue2Song song);
     void set_playhead(std::int64_t program_sample);   // samples the player has played
     void set_knobs(const Yue2Knobs& knobs);           // for the songs queued after it
+    // Adjust energy live on the playing song's unemitted audio (~1 s, 0.5 s
+    // ramp + 20 ms re-decode crossfade) and update the stream's energy knob.
+    void set_live_energy(float energy);
     void skip();                                     // to the next song (built, or as soon as it is)
+    // Jump directly to a queued song by index (promotes it to next if needed,
+    // then crossfades into it over skip_fade_seconds).
+    void skip_to(int song);
     void set_next_plan(const std::string& abc);      // the next song's score (an edited Plan event)
     // A queued song's score (by index, an edited Plan event): it is rebuilt
     // from the plan on, unless it is on air (then ignored).
@@ -284,6 +300,9 @@ public:
     // Remove a queued song that is not on air (built or not); the songs after
     // it move up. A Dropped event follows; an on-air or unknown index is ignored.
     void drop(int song);
+    // Drop every queued song that is not on air (built or not), firing Dropped
+    // events and triggering a Want immediately.
+    void flush_queue();
     // A preview continues into the whole song (song -1 = the one heard now:
     // the newest on air, so during a crossfade the one coming in):
     // its semantic stage resumes after the preview's tokens, and its last
@@ -292,12 +311,16 @@ public:
     // follows. It builds before anything else when that song is on air.
     void make_full(int song = -1);
     void set_auto_full(bool on);
+    void set_ahead_songs(int n);                      // clamped 1..8
+    void set_preview_seconds(double seconds);         // 0 or 10..600, applies to songs queued from now
     // Write a song's own audio (no crossfade into its neighbours) to `path` as
-    // a 16-bit stereo 48 kHz WAV, once it is whole: a song still building is
-    // written when its latents are complete (the rest decoded for it; a
-    // preview is its preview), one that plays out first as it played. The
-    // last `keep_played` played songs can be saved too. A Saved event follows.
-    void save_song(int song, const std::string& path);
+    // a 48 kHz stereo WAV (bits = 16, 24 or 32-bit float), once it is whole.
+    // A Saved event follows.
+    void save_song(int song, const std::string& path, int bits = 16);
+    // Thread-safe in-memory snapshots of a held song (playing, built ahead, or
+    // in the last keep_played played songs) without writing to disk.
+    std::optional<StereoAudio> get_song_audio(int song) const;
+    std::shared_ptr<const Yue2StreamTake> get_song_take(int song) const;
     void stop();                                    // run() returns soon after
 
     // The worker: blocks until stop(), or (unpaced, radio off) until the

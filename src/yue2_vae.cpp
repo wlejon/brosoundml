@@ -598,24 +598,50 @@ bt::Device Yue2Vae::device() const { return impl_ ? impl_->dev : bt::Device::CPU
 
 // ─── StereoAudio ─────────────────────────────────────────────────────────────
 
-void StereoAudio::write_wav(const std::string& path) const {
+void StereoAudio::write_wav(const std::string& path, int bits) const {
+    if (bits != 16 && bits != 24 && bits != 32) fail("write_wav: bits must be 16, 24 or 32");
     std::ofstream out(u8path(path), std::ios::binary);
     if (!out) fail("write_wav: cannot open '" + path + "'");
     auto u32 = [&](std::uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
     auto u16 = [&](std::uint16_t v) { out.write(reinterpret_cast<const char*>(&v), 2); };
-    const std::uint32_t data = std::uint32_t(frames) * channels * 2;
+    const std::uint16_t bytes_per_sample = static_cast<std::uint16_t>(bits / 8);
+    const std::uint16_t fmt_tag = bits == 32 ? 3 : 1;   // 1 = PCM, 3 = IEEE float
+    const std::uint64_t data64 = static_cast<std::uint64_t>(frames) * channels * bytes_per_sample;
+    if (data64 > 0xFFFFFF00ull) fail("write_wav: audio exceeds 4 GB WAV limit");
+    const std::uint32_t data = static_cast<std::uint32_t>(data64);
     out.write("RIFF", 4); u32(36 + data); out.write("WAVE", 4);
-    out.write("fmt ", 4); u32(16); u16(1); u16(std::uint16_t(channels));
-    u32(std::uint32_t(sample_rate)); u32(std::uint32_t(sample_rate) * channels * 2);
-    u16(std::uint16_t(channels * 2)); u16(16);
+    out.write("fmt ", 4); u32(16); u16(fmt_tag); u16(std::uint16_t(channels));
+    u32(std::uint32_t(sample_rate)); u32(std::uint32_t(sample_rate) * channels * bytes_per_sample);
+    u16(std::uint16_t(channels * bytes_per_sample)); u16(static_cast<std::uint16_t>(bits));
     out.write("data", 4); u32(data);
-    std::vector<std::int16_t> pcm(std::size_t(frames) * channels);
-    for (int i = 0; i < frames; ++i)
-        for (int c = 0; c < channels; ++c) {
-            const float v = std::clamp(channel(c)[i], -1.0f, 1.0f);
-            pcm[std::size_t(i) * channels + c] = static_cast<std::int16_t>(std::lrint(v * 32767.0f));
-        }
-    out.write(reinterpret_cast<const char*>(pcm.data()), std::streamsize(pcm.size() * 2));
+    if (bits == 16) {
+        std::vector<std::int16_t> pcm(std::size_t(frames) * channels);
+        for (int i = 0; i < frames; ++i)
+            for (int c = 0; c < channels; ++c) {
+                const float v = std::clamp(channel(c)[i], -1.0f, 1.0f);
+                pcm[std::size_t(i) * channels + c] = static_cast<std::int16_t>(std::lrint(v * 32767.0f));
+            }
+        out.write(reinterpret_cast<const char*>(pcm.data()), std::streamsize(pcm.size() * 2));
+    } else if (bits == 24) {
+        std::vector<std::uint8_t> pcm(std::size_t(frames) * channels * 3);
+        std::size_t pos = 0;
+        for (int i = 0; i < frames; ++i)
+            for (int c = 0; c < channels; ++c) {
+                const double v = std::clamp(static_cast<double>(channel(c)[i]), -1.0, 1.0);
+                const std::int32_t s = static_cast<std::int32_t>(
+                    std::clamp<long long>(std::llround(v * 8388607.0), -8388608ll, 8388607ll));
+                pcm[pos++] = static_cast<std::uint8_t>(s & 0xFF);
+                pcm[pos++] = static_cast<std::uint8_t>((s >> 8) & 0xFF);
+                pcm[pos++] = static_cast<std::uint8_t>((s >> 16) & 0xFF);
+            }
+        out.write(reinterpret_cast<const char*>(pcm.data()), std::streamsize(pcm.size()));
+    } else {
+        std::vector<float> pcm(std::size_t(frames) * channels);
+        for (int i = 0; i < frames; ++i)
+            for (int c = 0; c < channels; ++c)
+                pcm[std::size_t(i) * channels + c] = channel(c)[i];
+        out.write(reinterpret_cast<const char*>(pcm.data()), std::streamsize(pcm.size() * sizeof(float)));
+    }
     if (!out) fail("write_wav: write failed for '" + path + "'");
 }
 

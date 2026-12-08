@@ -90,11 +90,15 @@ struct Song {
 
 // Commands from the control side (any thread), applied by the worker.
 struct Command {
-    enum class Kind { Enqueue, Knobs, Skip, NextPlan, Drop, Full, AutoFull, Save, Stop } kind;
+    enum class Kind {
+        Enqueue, EnqueueNext, Knobs, LiveEnergy, Skip, SkipTo, NextPlan,
+        Drop, FlushQueue, Full, AutoFull, SetAhead, SetPreview, Save, Stop
+    } kind;
     Yue2Song song;
-    int index = -1;                    // NextPlan (-1 = the next song) / Drop / Full (-1 = the playing one): the song
+    int index = -1;                    // NextPlan (-1 = next) / Drop / Full (-1 = playing) / SkipTo / SetAhead
+    int bits = 16;                     // Save: 16 / 24 / 32
     Yue2Knobs knobs;
-    float amount = 0;                  // AutoFull: 1 = on
+    float amount = 0;                  // AutoFull: 1 = on; LiveEnergy: energy; SetPreview: seconds
     std::string abc;                  // NextPlan: the score; Save: the path
     StreamClock::time_point at = StreamClock::now();
 };
@@ -112,6 +116,7 @@ struct Yue2Stream::Impl {
 
     // control side
     mutable std::mutex mu;
+    mutable std::mutex data_mu;        // guards songs/played audio+take snapshots for get_song_audio/take
     std::condition_variable cv;
     std::deque<yue2::Command> commands;
     std::atomic<std::int64_t> playhead{0};
@@ -152,10 +157,12 @@ struct Yue2Stream::Impl {
     bool idle_announced = false;
     // deferred reactions (applied by step(), never inside a long op)
     bool skip_pending = false;
+    int skip_target = -1;              // -1 = next song, >= 0 = skip_to target index
     yue2::StreamClock::time_point skip_at{};
     std::vector<std::pair<int, std::string>> plan_edits;   // set_plan / set_next_plan (-1 = the next song), pending
     std::vector<int> full_pending;     // make_full (-1 = the playing song), pending
-    std::vector<std::pair<int, std::string>> save_pending;   // save_song: (song, path) until it is whole
+    struct SaveReq { int index = -1; std::string path; int bits = 16; };
+    std::vector<SaveReq> save_pending;   // save_song: until it is whole
     // wants (ahead_songs)
     int want_announced = 0;            // the last Want's value (0 = none outstanding)
     yue2::StreamClock::time_point want_since{};            // when the pool first fell short
@@ -190,10 +197,13 @@ struct Yue2Stream::Impl {
     void unplace_after(const yue2::Song* s);   // songs after s are placed again
     bool drop_marked();                // erase dropped songs no long op runs on
     yue2::Song* to_build();            // the first song after the playing one, within ahead_songs, not built
-    // Write a song's audio as held now (a Saved event); step_saves() calls it
-    // once a pending save's song is complete and decoded, or has played.
-    void save_song(int index, const std::string& path);
+    // ── yue2_stream_ops.cpp ──
+    void save_song(int index, const std::string& path, int bits = 16);
     bool step_saves();                 // one unit of a pending save's work; false = none
+    void apply_live_energy(float energy);
+    bool promote_for_skip(int target);
+    std::optional<StereoAudio> get_song_audio(int index) const;
+    std::shared_ptr<const Yue2StreamTake> get_song_take(int index) const;
 
     // ── yue2_stream_song.cpp ──
     void start_song(yue2::Song& s, Yue2Song req);

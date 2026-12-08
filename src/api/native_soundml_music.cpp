@@ -968,6 +968,7 @@ void installMusic(ObjectBuilder& bro) {
     music.def("loadYuE2", 2, loadYuE2);
     music.def("loadVae", 2, loadVae);
     music.def("loadSeparator", 2, music::loadSeparator);
+    music.def("writeWav", 3, music::musicWriteWav);
     music.set("YuE2", g_yue2Class.constructor());
     music.set("YuE2Vae", g_yue2VaeClass.constructor());
     // A stream's knob clamps with no model or stream: a fresh object each

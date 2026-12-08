@@ -69,6 +69,9 @@ Value musicBeat(Value self, std::span<const Value> a);
 // source separation (native_soundml_music_separate.cpp).
 Value loadSeparator(Value self, std::span<const Value> a);
 void installSeparatorClass();
+// bro.music.writeWav(path, audio, opts?): write planar stereo/mono audio as
+// 16-bit, 24-bit PCM, or 32-bit float WAV.
+Value musicWriteWav(Value self, std::span<const Value> a);
 // { energy, texture, percussion, arrangement, density, timbre: { min, max } }: the clamps
 // Yue2Knobs::clamp applies, as a stream's knobRanges and bro.music.knobRanges.
 Value knobRanges();

@@ -48,6 +48,15 @@ struct SeparateOptions {
     std::vector<std::string> stems;
     // Segments per network forward (batching); 0 = 2.
     int max_batch = 0;
+    // Segment overlap fraction in (0, 0.85]; 0 = config default (0.25). Higher
+    // overlap (e.g. 0.5) smooths segment joins at extra compute cost.
+    double overlap = 0.0;
+    // Time-shift equivariant averaging (Demucs v4 shift trick): 0 = off (single
+    // unshifted pass); 1..10 = average this many shifted passes (e.g. 2 or 4
+    // for studio/DAW stems with cleaner transients and reduced bleed).
+    int shifts = 0;
+    // Max shift window in seconds when shifts > 0 (default 0.5 s).
+    double max_shift_seconds = 0.5;
     // Called every 2 ms while the device runs a batch (a host loop feeding
     // audio keeps going); changes nothing in the result.
     std::function<void()> wait;

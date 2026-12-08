@@ -100,6 +100,11 @@ void Yue2Stream::enqueue(Yue2Song song) {
     c.song = std::move(song);
     push(*impl_, std::move(c));
 }
+void Yue2Stream::enqueue_next(Yue2Song song) {
+    Command c{Command::Kind::EnqueueNext};
+    c.song = std::move(song);
+    push(*impl_, std::move(c));
+}
 void Yue2Stream::set_playhead(std::int64_t s) {
     impl_->playhead.store(s);
     impl_->cv.notify_all();
@@ -109,7 +114,17 @@ void Yue2Stream::set_knobs(const Yue2Knobs& k) {
     c.knobs = Yue2Knobs::clamp(k, impl_->opt.directions);
     push(*impl_, std::move(c));
 }
+void Yue2Stream::set_live_energy(float energy) {
+    Command c{Command::Kind::LiveEnergy};
+    c.amount = energy;
+    push(*impl_, std::move(c));
+}
 void Yue2Stream::skip() { push(*impl_, Command{Command::Kind::Skip}); }
+void Yue2Stream::skip_to(int song) {
+    Command c{Command::Kind::SkipTo};
+    c.index = song;
+    push(*impl_, std::move(c));
+}
 void Yue2Stream::set_next_plan(const std::string& abc) { set_plan(-1, abc); }
 void Yue2Stream::set_plan(int song, const std::string& abc) {
     Command c{Command::Kind::NextPlan};
@@ -122,15 +137,17 @@ void Yue2Stream::drop(int song) {
     c.index = song;
     push(*impl_, std::move(c));
 }
+void Yue2Stream::flush_queue() { push(*impl_, Command{Command::Kind::FlushQueue}); }
 void Yue2Stream::make_full(int song) {
     Command c{Command::Kind::Full};
     c.index = song;
     push(*impl_, std::move(c));
 }
-void Yue2Stream::save_song(int song, const std::string& path) {
+void Yue2Stream::save_song(int song, const std::string& path, int bits) {
     Command c{Command::Kind::Save};
     c.index = song;
     c.abc = path;
+    c.bits = bits;
     push(*impl_, std::move(c));
 }
 void Yue2Stream::set_auto_full(bool on) {
@@ -138,6 +155,18 @@ void Yue2Stream::set_auto_full(bool on) {
     c.amount = on ? 1.0f : 0.0f;
     push(*impl_, std::move(c));
 }
+void Yue2Stream::set_ahead_songs(int n) {
+    Command c{Command::Kind::SetAhead};
+    c.index = n;
+    push(*impl_, std::move(c));
+}
+void Yue2Stream::set_preview_seconds(double seconds) {
+    Command c{Command::Kind::SetPreview};
+    c.amount = static_cast<float>(seconds);
+    push(*impl_, std::move(c));
+}
+std::optional<StereoAudio> Yue2Stream::get_song_audio(int song) const { return impl_->get_song_audio(song); }
+std::shared_ptr<const Yue2StreamTake> Yue2Stream::get_song_take(int song) const { return impl_->get_song_take(song); }
 void Yue2Stream::stop() {
     impl_->stopping.store(true);
     impl_->cv.notify_all();
@@ -199,7 +228,31 @@ void Yue2Stream::Impl::apply(Command& c) {
             last_req = s->req;
             have_last = true;
             idle_announced = false;
+            std::lock_guard<std::mutex> lk(data_mu);
             songs.push_back(std::move(s));
+            break;
+        }
+        case Command::Kind::EnqueueNext: {
+            auto s = std::make_unique<Song>();
+            start_song(*s, std::move(c.song));
+            s->queued_at = c.at;
+            last_req = s->req;
+            have_last = true;
+            idle_announced = false;
+            Song* p = playing();
+            {
+                std::lock_guard<std::mutex> lk(data_mu);
+                if (!p) {
+                    songs.push_front(std::move(s));
+                } else {
+                    auto it = songs.begin();
+                    while (it != songs.end() && it->get() != p) ++it;
+                    if (it != songs.end()) ++it;
+                    while (it != songs.end() && on_air(**it)) ++it;
+                    songs.insert(it, std::move(s));
+                }
+            }
+            if (p) unplace_after(p);
             break;
         }
         case Command::Kind::Knobs: {
@@ -223,9 +276,20 @@ void Yue2Stream::Impl::apply(Command& c) {
             }
             break;
         }
+        case Command::Kind::LiveEnergy:
+            apply_live_energy(c.amount);
+            break;
         case Command::Kind::Skip:
             skip_pending = true;
+            skip_target = -1;
             skip_at = c.at;
+            break;
+        case Command::Kind::SkipTo:
+            if (promote_for_skip(c.index)) {
+                skip_pending = true;
+                skip_target = c.index;
+                skip_at = c.at;
+            }
             break;
         case Command::Kind::NextPlan:
             plan_edits.emplace_back(c.index, c.abc);
@@ -234,14 +298,25 @@ void Yue2Stream::Impl::apply(Command& c) {
             for (auto& sp : songs)
                 if (sp->index == c.index && !on_air(*sp)) sp->dropped = true;
             break;
+        case Command::Kind::FlushQueue:
+            for (auto& sp : songs)
+                if (!on_air(*sp)) sp->dropped = true;
+            break;
         case Command::Kind::Full:
             full_pending.push_back(c.index);
             break;
         case Command::Kind::AutoFull:
             opt.auto_full = c.amount != 0;
             break;
+        case Command::Kind::SetAhead:
+            opt.ahead_songs = std::clamp(c.index, 1, 8);
+            break;
+        case Command::Kind::SetPreview:
+            if (c.amount <= 0.0f) opt.preview_seconds = 0.0;
+            else opt.preview_seconds = std::clamp<double>(c.amount, 10.0, 600.0);
+            break;
         case Command::Kind::Save:
-            save_pending.emplace_back(c.index, c.abc);
+            save_pending.push_back({c.index, c.abc, c.bits});
             break;
         case Command::Kind::Stop:
             stopping.store(true);
@@ -392,18 +467,25 @@ void Yue2Stream::Impl::emit() {
             e.tag = s.req.tag;
             e.sample = end;
             event(e);
-            // Its audio stays a while, for save_song().
+            // Its audio stays a while, for save_song() / get_song_audio().
             if (opt.keep_played > 0) {
                 const std::size_t n = std::min<std::size_t>(s.L.size(), static_cast<std::size_t>(std::max<std::int64_t>(0, end - s.start)));
+                std::lock_guard<std::mutex> lk(data_mu);
                 Played p{s.index, s.req.tag, std::move(s.L), std::move(s.R),
                          make_take(s, static_cast<int>((n + R - 1) / R))};
                 p.L.resize(n);
                 p.R.resize(n);
                 played.push_back(std::move(p));
                 while (static_cast<int>(played.size()) > opt.keep_played) played.pop_front();
+                songs.pop_front();
+            } else {
+                std::lock_guard<std::mutex> lk(data_mu);
+                songs.pop_front();
             }
+        } else {
+            std::lock_guard<std::mutex> lk(data_mu);
+            songs.pop_front();
         }
-        songs.pop_front();
     }
 }
 
@@ -557,7 +639,10 @@ bool Yue2Stream::Impl::drop_marked() {
         e.song = s.index;
         e.tag = s.req.tag;
         event(e);
-        songs.erase(it);
+        {
+            std::lock_guard<std::mutex> lk(data_mu);
+            songs.erase(it);
+        }
         place_next();
         return true;
     }
@@ -575,94 +660,6 @@ Song* Yue2Stream::Impl::to_build() {
         if (&s != p && !s.built()) return &s;
     }
     return nullptr;
-}
-
-std::shared_ptr<const Yue2StreamTake> Yue2Stream::Impl::make_take(const Song& s, int frames) const {
-    auto t = std::make_shared<Yue2StreamTake>();
-    t->plan = s.plan;
-    t->params = s.req.params;
-    const int D = Yue2::kLatentDim;
-    const int lat = std::min(s.lat_valid, static_cast<int>(s.lat.size() / D));
-    const int n = std::max(0, std::min({frames, static_cast<int>(s.codec.size()), lat}));
-    t->semantic.assign(s.codec.begin(), s.codec.begin() + n);
-    t->latents.assign(s.lat.begin(), s.lat.begin() + static_cast<std::size_t>(n) * D);
-    t->energy.resize(n);
-    for (int f = 0; f < n; ++f) t->energy[f] = f < static_cast<int>(s.off.size()) ? s.off[f] : s.off_tail;
-    return t;
-}
-
-void Yue2Stream::Impl::save_song(int index, const std::string& path) {
-    Yue2StreamEvent e{Yue2StreamEvent::Kind::Saved};
-    e.song = index;
-    e.value = -1;
-    const std::vector<float>* L = nullptr;
-    const std::vector<float>* Rc = nullptr;
-    std::size_t n = 0;
-    bool whole = false;
-    for (auto& sp : songs) {
-        const Song& s = *sp;
-        if (s.index != index || s.dropped || s.failed) continue;
-        e.tag = s.req.tag;
-        // What is decoded under the current latents, to its length once known.
-        n = std::min<std::size_t>(s.L.size(), static_cast<std::size_t>(s.dec_frame) * R);
-        if (s.length() >= 0) n = std::min<std::size_t>(n, static_cast<std::size_t>(s.length()));
-        whole = s.limit < 0 && s.built();
-        L = &s.L;
-        Rc = &s.R;
-        e.take = make_take(s, static_cast<int>((n + R - 1) / R));
-    }
-    for (const auto& p : played)
-        if (p.index == index) {
-            e.tag = p.tag;
-            n = p.L.size();
-            whole = true;   // as it played (a preview ends at its preview)
-            L = &p.L;
-            Rc = &p.R;
-            e.take = p.take;
-        }
-    if (!L) {
-        e.text = "song " + std::to_string(index) + " is not held (played too long ago, dropped, or unknown)";
-    } else if (n == 0) {
-        e.text = "song " + std::to_string(index) + " has no audio yet";
-    } else {
-        StereoAudio a;
-        a.frames = static_cast<int>(n);
-        a.samples.resize(2 * n);
-        std::copy_n(L->begin(), n, a.samples.begin());
-        std::copy_n(Rc->begin(), n, a.samples.begin() + static_cast<std::ptrdiff_t>(n));
-        try {
-            a.write_wav(path);
-            e.text = path;
-            e.frames = a.frames;
-            e.seconds = double(n) / 48000.0;
-            e.value = whole ? 1 : 0;
-        } catch (const std::exception& ex) {
-            e.text = ex.what();
-        }
-    }
-    event(e);
-}
-
-bool Yue2Stream::Impl::step_saves() {
-    for (auto it = save_pending.begin(); it != save_pending.end(); ++it) {
-        const int index = it->first;
-        Song* s = nullptr;
-        for (auto& sp : songs)
-            if (sp->index == index) s = sp.get();
-        if (s && !s->dropped && !s->failed) {
-            if (!s->complete()) continue;   // still building: its build completes it
-            if (s->dec_frame < s->frames()) {
-                if (decode_tile(*s, 100, true)) return true;
-                continue;                   // cut by a skip: written once it has played
-            }
-        }
-        // Complete and decoded, played (its audio held), or gone: write what there is.
-        const std::string path = it->second;
-        save_pending.erase(it);
-        save_song(index, path);
-        return true;
-    }
-    return false;
 }
 
 void Yue2Stream::Impl::do_skip() {
@@ -710,6 +707,7 @@ void Yue2Stream::Impl::do_skip() {
     e.seconds = since(skip_at);
     event(e);
     skip_pending = false;
+    skip_target = -1;
 }
 
 // One unit of work, the playing song first while it is short of the air

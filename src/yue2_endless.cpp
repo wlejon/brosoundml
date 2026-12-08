@@ -40,6 +40,7 @@ Yue2Endless::Impl::Impl(const Yue2& m, const Yue2Vae& v, Yue2EndlessOptions o, A
     opt.branch_fade_seconds = std::clamp(opt.branch_fade_seconds, 0.1, 4.0);
     opt.emit_lead_seconds = std::clamp(opt.emit_lead_seconds, 0.05, 10.0);
     opt.decode_lead_seconds = std::max(opt.decode_lead_seconds, opt.emit_lead_seconds + 0.5);
+    opt.keep_seconds = std::clamp(opt.keep_seconds, 0.0, 600.0);
     C = opt.chunk_frames;
     main = std::make_unique<Line>();
     main->seed = opt.seed;
@@ -114,6 +115,16 @@ void Yue2Endless::discard_branch(int id) {
     Command c{Command::Kind::Discard};
     c.id = id;
     push(*impl_, std::move(c));
+}
+void Yue2Endless::save_clip(double seconds, const std::string& path, int bits) {
+    Command c{Command::Kind::SaveClip};
+    c.seconds = seconds;
+    c.text = path;
+    c.bits = bits;
+    push(*impl_, std::move(c));
+}
+std::optional<StereoAudio> Yue2Endless::get_recent_audio(double seconds) const {
+    return impl_->get_recent_audio(seconds);
 }
 void Yue2Endless::stop() {
     impl_->stopping.store(true);
@@ -200,6 +211,9 @@ void Yue2Endless::Impl::apply(Command& c) {
             break;
         case Command::Kind::Discard:
             discard(c.id, "discarded");
+            break;
+        case Command::Kind::SaveClip:
+            save_clip(c.seconds, c.text, c.bits);
             break;
     }
 }

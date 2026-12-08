@@ -160,6 +160,30 @@ void decorateEndless(ObjectBuilder& b) {
             return ev::undefined();
         });
     });
+    b.def("saveClip", 3, [](Value self, std::span<const Value> a) -> Value {
+        if (!hasArg(a, 0) || !isStringArg(a, 1))
+            return ev::throwTypeError("saveClip(seconds, path, opts?): seconds and a file path required");
+        const double seconds = numAt(a, 0, 0);
+        if (!(seconds > 0)) return ev::throwTypeError("saveClip: seconds must be positive");
+        const std::string path = strAt(a, 1);
+        int bits = 16;
+        if (isObjectArg(a, 2)) getIntOpt(a[2], "bits", bits);
+        if (bits != 16 && bits != 24 && bits != 32)
+            return ev::throwTypeError("saveClip: opts.bits must be 16, 24 or 32");
+        if (PathRefusal r = checkWriteAccess(path)) return throwRefusal(r);
+        return control(self, "saveClip", [&](EndlessJob& j) -> Value {
+            j.stream->save_clip(seconds, path, bits);
+            return ev::undefined();
+        });
+    });
+    b.def("getRecentAudio", 1, [](Value self, std::span<const Value> a) -> Value {
+        const double seconds = numAt(a, 0, 0);
+        if (!(seconds > 0)) return ev::throwTypeError("getRecentAudio(seconds): seconds must be positive");
+        return control(self, "getRecentAudio", [&](EndlessJob& j) -> Value {
+            auto audio = j.stream->get_recent_audio(seconds);
+            return audio ? makeStereo(*audio) : ev::null();
+        });
+    });
     b.def("stop", 0, [](Value self, std::span<const Value>) -> Value {
         return control(self, "stop", [](EndlessJob& j) -> Value {
             j.stream->stop();

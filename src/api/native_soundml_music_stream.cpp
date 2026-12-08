@@ -134,6 +134,12 @@ bool readSong(Value v, brosoundml::Yue2Song& s, std::string& err) {
         }
     }
     getStrOpt(o.get(), "tag", s.tag);
+    ev::Persistent k(ev::getProperty(o.get(), "knobs"));
+    if (ev::isObject(k.get())) {
+        brosoundml::Yue2Knobs kb;
+        readKnobs(k.get(), kb);
+        s.knobs = brosoundml::Yue2Knobs::clamp(kb);
+    }
     return true;
 }
 
@@ -180,6 +186,11 @@ bool readStreamOptions(Value v, brosoundml::Yue2StreamOptions& o, std::string& e
     readSeconds(r.get(), "previewSeconds", o.preview_seconds);
     if (o.preview_seconds != 0 && !(o.preview_seconds >= 10 && o.preview_seconds <= 600)) {
         err = "previewSeconds must be 0 or 10..600";
+        return false;
+    }
+    getIntOpt(r.get(), "previewOdeSteps", o.preview_ode_steps);
+    if (o.preview_ode_steps < 0 || o.preview_ode_steps > 64) {
+        err = "previewOdeSteps must be 0..64";
         return false;
     }
     getBoolOpt(r.get(), "autoFull", o.auto_full);
@@ -349,6 +360,16 @@ void decorateStream(ObjectBuilder& b) {
             return ev::undefined();
         });
     });
+    b.def("enqueueNext", 1, [](Value self, std::span<const Value> a) -> Value {
+        ev::Persistent arg(argAt(a, 0));
+        return streamControl(self, "enqueueNext", [&](StreamJob& j) -> Value {
+            brosoundml::Yue2Song s;
+            std::string err;
+            if (!readSong(arg.get(), s, err)) return ev::throwTypeError("enqueueNext(song): " + err);
+            j.stream->enqueue_next(std::move(s));
+            return ev::undefined();
+        });
+    });
     b.def("setPlayhead", 1, [](Value self, std::span<const Value> a) -> Value {
         const double n = numAt(a, 0, 0);
         return streamControl(self, "setPlayhead", [&](StreamJob& j) -> Value {
@@ -366,9 +387,26 @@ void decorateStream(ObjectBuilder& b) {
             return makeKnobs(j.knobs);
         });
     });
+    b.def("setLiveEnergy", 1, [](Value self, std::span<const Value> a) -> Value {
+        const float v = static_cast<float>(numAt(a, 0, 0));
+        return streamControl(self, "setLiveEnergy", [&](StreamJob& j) -> Value {
+            j.knobs.energy = v;
+            j.knobs = brosoundml::Yue2Knobs::clamp(j.knobs);
+            j.stream->set_live_energy(j.knobs.energy);
+            return ev::fromDouble(static_cast<double>(j.knobs.energy));
+        });
+    });
     b.def("skip", 0, [](Value self, std::span<const Value>) -> Value {
         return streamControl(self, "skip", [](StreamJob& j) -> Value {
             j.stream->skip();
+            return ev::undefined();
+        });
+    });
+    b.def("skipTo", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (!hasArg(a, 0)) return ev::throwTypeError("skipTo(song): a song index required");
+        const int song = static_cast<int>(numAt(a, 0, -1));
+        return streamControl(self, "skipTo", [&](StreamJob& j) -> Value {
+            j.stream->skip_to(song);
             return ev::undefined();
         });
     });
@@ -397,6 +435,12 @@ void decorateStream(ObjectBuilder& b) {
             return ev::undefined();
         });
     });
+    b.def("flushQueue", 0, [](Value self, std::span<const Value>) -> Value {
+        return streamControl(self, "flushQueue", [](StreamJob& j) -> Value {
+            j.stream->flush_queue();
+            return ev::undefined();
+        });
+    });
     b.def("makeFull", 0, [](Value self, std::span<const Value> a) -> Value {
         const int song = hasArg(a, 0) ? static_cast<int>(numAt(a, 0, -1)) : -1;
         return streamControl(self, "makeFull", [&](StreamJob& j) -> Value {
@@ -404,21 +448,58 @@ void decorateStream(ObjectBuilder& b) {
             return ev::undefined();
         });
     });
-    b.def("saveSong", 2, [](Value self, std::span<const Value> a) -> Value {
+    b.def("saveSong", 3, [](Value self, std::span<const Value> a) -> Value {
         if (!hasArg(a, 0) || !isStringArg(a, 1))
-            return ev::throwTypeError("saveSong(song, path): a song index and a file path required");
+            return ev::throwTypeError("saveSong(song, path, opts?): a song index and a file path required");
         const int song = static_cast<int>(numAt(a, 0, -1));
         const std::string path = strAt(a, 1);
+        int bits = 16;
+        if (isObjectArg(a, 2)) getIntOpt(a[2], "bits", bits);
+        if (bits != 16 && bits != 24 && bits != 32)
+            return ev::throwTypeError("saveSong: opts.bits must be 16, 24 or 32");
         if (PathRefusal r = checkWriteAccess(path)) return throwRefusal(r);
         return streamControl(self, "saveSong", [&](StreamJob& j) -> Value {
-            j.stream->save_song(song, path);
+            j.stream->save_song(song, path, bits);
             return ev::undefined();
+        });
+    });
+    b.def("getAudio", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (!hasArg(a, 0)) return ev::throwTypeError("getAudio(song): a song index required");
+        const int song = static_cast<int>(numAt(a, 0, -1));
+        return streamControl(self, "getAudio", [&](StreamJob& j) -> Value {
+            auto audio = j.stream->get_song_audio(song);
+            return audio ? makeStereo(*audio) : ev::null();
+        });
+    });
+    b.def("getTake", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (!hasArg(a, 0)) return ev::throwTypeError("getTake(song): a song index required");
+        const int song = static_cast<int>(numAt(a, 0, -1));
+        return streamControl(self, "getTake", [&](StreamJob& j) -> Value {
+            auto take = j.stream->get_song_take(song);
+            return take ? makeTake(*take) : ev::null();
         });
     });
     b.def("setAutoFull", 1, [](Value self, std::span<const Value> a) -> Value {
         const bool on = hasArg(a, 0) && ev::toBool(a[0]);
         return streamControl(self, "setAutoFull", [&](StreamJob& j) -> Value {
             j.stream->set_auto_full(on);
+            return ev::undefined();
+        });
+    });
+    b.def("setAheadSongs", 1, [](Value self, std::span<const Value> a) -> Value {
+        const int n = static_cast<int>(numAt(a, 0, 1));
+        if (n < 1 || n > 8) return ev::throwTypeError("setAheadSongs(n): n must be 1..8");
+        return streamControl(self, "setAheadSongs", [&](StreamJob& j) -> Value {
+            j.stream->set_ahead_songs(n);
+            return ev::undefined();
+        });
+    });
+    b.def("setPreviewSeconds", 1, [](Value self, std::span<const Value> a) -> Value {
+        const double sec = numAt(a, 0, 0);
+        if (sec != 0 && !(sec >= 10 && sec <= 600))
+            return ev::throwTypeError("setPreviewSeconds(sec): must be 0 or 10..600");
+        return streamControl(self, "setPreviewSeconds", [&](StreamJob& j) -> Value {
+            j.stream->set_preview_seconds(sec);
             return ev::undefined();
         });
     });

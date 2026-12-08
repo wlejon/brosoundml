@@ -65,8 +65,9 @@ struct StereoAudio {
     float*       channel(int c)       { return samples.data() + static_cast<std::size_t>(c) * frames; }
     double duration_seconds() const { return sample_rate > 0 ? double(frames) / sample_rate : 0.0; }
 
-    // 16-bit PCM WAV, interleaved, clamped to [-1, 1]. Throws on I/O failure.
-    void write_wav(const std::string& path) const;
+    // PCM (16 or 24 bit) or IEEE float (32 bit) WAV, interleaved. 16/24-bit
+    // clamp to [-1, 1]; 32-bit preserves full float headroom. Throws on error.
+    void write_wav(const std::string& path, int bits = 16) const;
     // Mono mixdown (channel average).
     AudioBuffer mono() const;
 };

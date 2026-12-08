@@ -129,6 +129,15 @@ Value separatorSeparate(Value self, std::span<const Value> a) {
     brosoundml::SeparateOptions so;
     if (!readStems(ev::isObject(opts.get()) ? ev::getProperty(opts.get(), "stems") : ev::undefined(), so.stems))
         return ev::throwTypeError("separate: stems must be a stem name or an array of them");
+    if (ev::isObject(opts.get())) {
+        getIntOpt(opts.get(), "shifts", so.shifts);
+        getDoubleOpt(opts.get(), "overlap", so.overlap);
+        getDoubleOpt(opts.get(), "maxShiftSeconds", so.max_shift_seconds);
+        if (so.shifts < 0 || so.shifts > 10)
+            return ev::throwTypeError("separate: shifts must be 0..10");
+        if (so.overlap < 0.0 || so.overlap > 0.85)
+            return ev::throwTypeError("separate: overlap must be 0..0.85");
+    }
     const std::vector<std::string> have = w->model->loaded_stems();
     for (const std::string& s : so.stems) {
         if (std::find(have.begin(), have.end(), s) == have.end())
@@ -254,6 +263,32 @@ Value loadSeparator(Value, std::span<const Value> args) {
 
 void installSeparatorClass() {
     g_separatorClass.install("Separator", 0, nullptr, decorateSeparator);
+}
+
+// bro.music.writeWav(path, audio, { bits?: 16 | 24 | 32, sampleRate? })
+Value musicWriteWav(Value, std::span<const Value> a) {
+    if (!isStringArg(a, 0) || !hasArg(a, 1))
+        return ev::throwTypeError("writeWav(path, audio, opts?): path and audio required");
+    const std::string path = strAt(a, 0);
+    if (PathRefusal r = checkWriteAccess(path)) return throwRefusal(r);
+    int bits = 24;
+    int rate = 48000;
+    if (isObjectArg(a, 2)) {
+        getIntOpt(a[2], "bits", bits);
+        getIntOpt(a[2], "sampleRate", rate);
+    }
+    if (bits != 16 && bits != 24 && bits != 32)
+        return ev::throwTypeError("writeWav: opts.bits must be 16, 24 or 32");
+    brosoundml::StereoAudio audio;
+    std::string err;
+    if (!readStereo(a[1], audio, err, rate)) return ev::throwTypeError("writeWav: " + err);
+    if (isObjectArg(a, 2) && hasProperty(a[2], "sampleRate")) audio.sample_rate = rate;
+    try {
+        audio.write_wav(path, bits);
+    } catch (const std::exception& e) {
+        return ev::throwError(std::string("writeWav: ") + e.what());
+    }
+    return ev::undefined();
 }
 
 }  // namespace music
