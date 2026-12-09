@@ -7,13 +7,14 @@
 C++ neural audio inference for the
 [bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md) —
 TTS, STT, diarization, neural codecs, stem separation, audio-text scoring, and
-keyword spotting in one flat `brosoundml::` namespace.
+keyword spotting in a single `brosoundml::` namespace (plus `brosoundml::g2p::`
+for English G2P).
 
 Every model is a graph of [`brotensor`](https://github.com/wlejon/brotensor)
 ops with no GPU kernels of its own. Inside [bro](https://github.com/wlejon/bro),
 `brosoundml_api` backs `bro.tts`, `bro.stt`, `bro.diar`, `bro.rave`,
-`bro.music`, `bro.ear`, `bro.voiceAgent`, `bro.wake`, `bro.kws`, `bro.sense`,
-`bro.gesture`, and `bro.listen`.
+`bro.music`, `bro.ear`, `bro.soundml` (`VoiceAgent` / `bro.createVoiceAgent`),
+`bro.wake`, `bro.kws`, `bro.sense`, `bro.gesture`, and `bro.listen`.
 
 ## Models
 
@@ -47,15 +48,17 @@ Additional modules (`supertonic.h`, `beat.h`, `speaker_encoder.h`,
 
 Fetch packed runtime assets from
 [`brosoundml-data`](https://huggingface.co/datasets/wlejon/brosoundml-data) via
-`scripts/download-brosoundml-data.sh` (or `scripts/download-kokoro.sh` for
-Kokoro upstream weights), then synthesize speech to a 24 kHz mono WAV:
+`scripts/download-brosoundml-data.sh --kokoro` (or convert upstream weights
+into `"weights/kokoro"` via
+`scripts/download-kokoro.sh && bronze run scripts/convert-kokoro.js`), then
+synthesize speech to a 24 kHz mono WAV:
 
 ```cpp
 #include "brosoundml/kokoro.h"
 
 brosoundml::Kokoro tts;
-tts.load("weights/kokoro-82m", brotensor::Device::CPU);
-auto voice = tts.load_voice("weights/kokoro-82m/voices/af_heart.bin");
+tts.load("../brosoundml-data/kokoro", brotensor::Device::CPU);
+auto voice = tts.load_voice("../brosoundml-data/kokoro/voices/af_heart.bin");
 
 brosoundml::AudioBuffer audio = tts.synthesize(phoneme_ids, voice);
 audio.write_wav("out.wav");
