@@ -79,11 +79,15 @@ Value qwenAsrTranscribe(Value modelVal, HostQwenAsrModel* model, HostQwenAsrSess
         o.context_ids = job->contextIds;
         if (job->hasOnToken)
             o.on_token = [job](int32_t id) { callCallback1(job->onToken.get(), ev::fromDouble(id)); };
-        try {
+        {
+            std::string _err;
+            try {
             auto out = runQwen(*job, o);
             return makeInt32Array(out.token_ids);
         } catch (const std::exception& e) {
-            return ev::throwError(pre + e.what());
+                _err = pre + e.what();
+            }
+            return ev::throwError(_err);
         }
     }
 
@@ -186,7 +190,9 @@ void decorateQwenAsrModel(ObjectBuilder& b) {
             }
         }
         if (w->busy.isBusy()) return ev::throwError("encode: an operation is already in flight on this model");
-        try {
+        {
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(w->device);
             std::vector<float> rows;
             const int frames = w->model->encode_to_host(audio, rows, layer);
@@ -194,14 +200,18 @@ void decorateQwenAsrModel(ObjectBuilder& b) {
             if (layer >= 0) cfg.latent_dim = cfg.d_model;
             return makeLatentResult(rows, frames, cfg);
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("encode: ") + e.what());
+                _err = std::string("encode: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     });
     b.def("createSession", 0, [](Value self, std::span<const Value>) -> Value {
         auto* w = modelSelf(self);
         if (!w) return ev::throwTypeError("createSession: not a QwenAsrModel");
         if (!w->model || !w->model->loaded()) return ev::throwError("createSession: model is not loaded");
-        try {
+        {
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(w->device);
             auto sw = std::make_unique<HostQwenAsrSession>();
             sw->model = w->model;
@@ -210,7 +220,9 @@ void decorateQwenAsrModel(ObjectBuilder& b) {
             sw->session = w->model->make_session();
             return g_qwenAsrSessionClass.createInstance(std::move(sw));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("createSession: ") + e.what());
+                _err = std::string("createSession: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     });
 }
@@ -229,11 +241,17 @@ void decorateQwenAsrSession(ObjectBuilder& b) {
         auto* s = sessionSelf(self);
         if (!s) return ev::throwTypeError("reset: not a QwenAsrSession");
         if (s->busy.isBusy()) return ev::throwError("reset: a transcribe is in flight on this model");
-        try {
+        {
+            bool _caught = false;
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(s->device);
             s->model->reset(s->session);
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("reset: ") + e.what());
+                _caught = true;
+                _err = std::string("reset: ") + e.what();
+            }
+            if (_caught) return ev::throwError(_err);
         }
         return ev::undefined();
     });
@@ -252,11 +270,15 @@ Value streamFeed(Value self, std::span<const Value> a) {
     if (!readAudioBuffer(argAt(a, 0), audio, err, rate)) return ev::throwTypeError("feed: " + err);
     if (audio.sample_rate != rate)
         return ev::throwRangeError("feed: samples must be " + std::to_string(rate) + " Hz");
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(s->device);
         return ev::fromDouble(s->stream->feed(audio.samples.data(), static_cast<int>(audio.samples.size())));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("feed: ") + e.what());
+            _err = std::string("feed: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -295,11 +317,15 @@ void decorateQwenAsrStream(ObjectBuilder& b) {
         auto* s = streamSelf(self);
         if (!s || !s->stream) return ev::throwTypeError("finish: not a QwenAsrStream");
         if (!s->stream->loaded()) return ev::throwError("finish: stream is not loaded");
-        try {
+        {
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(s->device);
             return ev::fromDouble(s->stream->finish());
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("finish: ") + e.what());
+                _err = std::string("finish: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     });
     // latents(start = 0, count = frames - start) -> Float32Array copy of

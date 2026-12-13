@@ -152,12 +152,19 @@ Value jsStart(Value self, std::span<const Value> a) {
 
     // The hub is pure CPU DSP, but its mel front-end runs on brotensor ops —
     // init() is idempotent and cheap.
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         brotensor::init();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.sense.start: ") + e.what());
+            _caught = true;
+            _err = std::string("bro.sense.start: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
 
+    std::string _err;
     try {
         brosoundml::SensorHubConfig cfg;
         if (!a.empty()) readConfig(a[0], cfg);
@@ -177,8 +184,9 @@ Value jsStart(Value self, std::span<const Value> a) {
     } catch (const std::exception& e) {
         t->active = true;   // let stopSensing clear the partial state
         stopSensing(t);
-        return ev::throwError(std::string("bro.sense.start: ") + e.what());
+        _err = std::string("bro.sense.start: ") + e.what();
     }
+    return ev::throwError(_err);
 }
 
 Value jsStop(Value self, std::span<const Value>) {
@@ -236,10 +244,16 @@ Value jsFeed(Value self, std::span<const Value> a) {
         listenStreamWriteRing(t->streamId, samples.data(), n);
         return ev::undefined();
     }
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         listenStreamFeedInline(t->streamId, samples.data(), n);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.sense.feed: ") + e.what());
+            _caught = true;
+            _err = std::string("bro.sense.feed: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     return makeSnapshot(t->hub->snapshot());
 }
@@ -253,10 +267,16 @@ Value jsAnalyze(Value, std::span<const Value> a) {
     std::vector<float> pcm = readPcmArg(a, 0, ok);
     if (!ok || pcm.empty())
         return ev::throwTypeError("bro.sense.analyze(Float32Array, opts?)");
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         brotensor::init();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.sense.analyze: ") + e.what());
+            _caught = true;
+            _err = std::string("bro.sense.analyze: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
 
     brosoundml::SensorHubConfig cfg;
@@ -265,7 +285,10 @@ Value jsAnalyze(Value, std::span<const Value> a) {
     std::vector<float>   db, hz, per, cen;
     std::vector<int32_t> flags;
     const int win = cfg.mel.win_length, hop = cfg.mel.hop_length;
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         brosoundml::SensorHub hub(cfg);
         const float* p = pcm.data();
         const int n = static_cast<int>(pcm.size());
@@ -293,7 +316,10 @@ Value jsAnalyze(Value, std::span<const Value> a) {
             }
         }
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.sense.analyze: ") + e.what());
+            _caught = true;
+            _err = std::string("bro.sense.analyze: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
 
     ObjectBuilder o;
@@ -346,10 +372,16 @@ void installSense(ObjectBuilder& bro) {
 
     ObjectBuilder sense;
     sense.def("init", 0, [](Value, std::span<const Value>) -> Value {
-        try {
+        {
+            bool _caught = false;
+            std::string _err;
+            try {
             brotensor::init();
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("bro.sense.init: ") + e.what());
+                _caught = true;
+                _err = std::string("bro.sense.init: ") + e.what();
+            }
+            if (_caught) return ev::throwError(_err);
         }
         return ev::undefined();
     });

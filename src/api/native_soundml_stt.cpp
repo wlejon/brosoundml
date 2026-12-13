@@ -39,10 +39,16 @@ bool loaderArgs(const char* fn, std::span<const Value> args, std::string& dir,
 }
 
 Value sttInit(Value, std::span<const Value>) {
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         brotensor::init();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.stt.init: ") + e.what());
+            _caught = true;
+            _err = std::string("bro.stt.init: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     return ev::undefined();
 }

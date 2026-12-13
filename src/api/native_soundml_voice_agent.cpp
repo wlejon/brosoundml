@@ -545,11 +545,9 @@ Value createVoiceAgentInstance(std::span<const Value> a) {
     }
 
     auto host = std::make_unique<HostVoiceAgent>();
-    try {
-        host->agent = std::make_unique<VoiceAgent>(cfg);
-    } catch (const std::exception& e) {
-        return ev::throwError(std::string("VoiceAgent: ") + e.what());
-    }
+    std::string err;
+    if (!runSoundmlCpp(err, [&] { host->agent = std::make_unique<VoiceAgent>(cfg); }))
+        return ev::throwError("VoiceAgent: " + err);
 
     HostVoiceAgent* rawHost = host.get();
     wireAgentCallbacks(rawHost);
@@ -728,14 +726,12 @@ void decorateVoiceAgent(ObjectBuilder& b) {
         if (isStringArg(a, 0)) {
             const std::string path = resolvePath(strAt(a, 0));
             if (PathRefusal r = checkReadAccess({path})) return throwRefusal(r);
-            try {
+            return callSoundmlOp("setVad: failed to load model: ", [&]() -> Value {
                 auto net = std::make_shared<const BcResnet2d>(
                     BcResnet2d::load(path, autoDevice()));
                 h->agent->set_vad_model(net);
                 return self;
-            } catch (const std::exception& e) {
-                return ev::throwError(std::string("setVad: failed to load model: ") + e.what());
-            }
+            });
         }
         return ev::throwTypeError("setVad(vadModel): valid BcResnet2d model required");
     });
@@ -801,17 +797,14 @@ void decorateVoiceAgent(ObjectBuilder& b) {
 
         Voice voice;
         if (a.size() > 1 && !ev::isUndefined(a[1]) && !ev::isNull(a[1])) {
-            if (g_voiceClass.isInstance(a[1])) {
-                auto* hv = static_cast<HostVoice*>(g_voiceClass.unwrap(a[1]));
-                if (hv) voice = hv->voice;
+            if (auto* hv = static_cast<HostVoice*>(g_voiceClass.unwrap(a[1]))) {
+                voice = hv->voice;
             } else if (isStringArg(a, 1)) {
                 std::string vpath = resolvePath(strAt(a, 1));
                 if (PathRefusal r = checkReadAccess({vpath})) return throwRefusal(r);
-                try {
-                    voice = kokoro->load_voice(vpath);
-                } catch (const std::exception& e) {
-                    return ev::throwError(std::string("setKokoro: failed to load voice: ") + e.what());
-                }
+                std::string err;
+                if (!runSoundmlCpp(err, [&] { voice = kokoro->load_voice(vpath); }))
+                    return ev::throwError("setKokoro: failed to load voice: " + err);
             } else {
                 return ev::throwTypeError("setKokoro: voice must be a Voice object or voice path string");
             }
@@ -923,7 +916,9 @@ void decorateVoiceAgent(ObjectBuilder& b) {
 
 Value ctorBcResnet(Value, std::span<const Value> a) {
     if (a.empty()) return ev::throwTypeError("BcResnet2d: path or options required");
-    try {
+    {
+        std::string _err;
+        try {
         std::shared_ptr<const BcResnet2d> net;
         if (isStringArg(a, 0)) {
             std::string path = resolvePath(strAt(a, 0));
@@ -956,7 +951,9 @@ Value ctorBcResnet(Value, std::span<const Value> a) {
         hostVad->model = std::move(net);
         return g_bcResnet2dClass.createInstance(std::move(hostVad));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("BcResnet2d: ") + e.what());
+            _err = std::string("BcResnet2d: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 

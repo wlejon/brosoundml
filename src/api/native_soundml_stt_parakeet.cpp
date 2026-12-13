@@ -60,10 +60,14 @@ void decorateParakeetTokenizer(ObjectBuilder& b) {
         auto* w = tokSelf(self);
         if (!w || !w->tok) return ev::throwTypeError("encode: not a ParakeetTokenizer");
         if (!isStringArg(a, 0)) return ev::throwTypeError("encode(text): text required");
-        try {
+        {
+            std::string _err;
+            try {
             return makeInt32Array(w->tok->tokenize(strAt(a, 0)));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("encode: ") + e.what());
+                _err = std::string("encode: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     };
     b.def("tokenize", 1, tokenize);
@@ -76,10 +80,14 @@ void decorateParakeetTokenizer(ObjectBuilder& b) {
         bool ok = false;
         auto ids = readInt32Array(argAt(a, 0), &ok);
         if (!ok) return ev::throwTypeError("decode(ids): ids must be an Int32Array or number[]");
-        try {
+        {
+            std::string _err;
+            try {
             return ev::fromUtf8(w->tok->decode(ids));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("decode: ") + e.what());
+                _err = std::string("decode: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     });
 }
@@ -199,10 +207,14 @@ Value parakeetAlign(Value self, std::span<const Value> a) {
     job->onDone = getFunctionOpt(optsRoot.get(), "onDone");
     if (!ev::isFunction(job->onDone.get())) {
         if (w->busy.isBusy()) return ev::throwError("align: an operation is already in flight on this model");
-        try {
+        {
+            std::string _err;
+            try {
             return makeAlignResult(runSpeechAligner(job->aligner, job->audio, job->text));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("align: ") + e.what());
+                _err = std::string("align: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     }
     if (!w->busy.tryClaim()) return ev::throwError("align: an operation is already in flight on this model");
@@ -258,11 +270,15 @@ Value parakeetTranscribe(Value modelVal, HostParakeetModel* model, HostParakeetS
         o.max_new_tokens = job->maxNew;
         if (job->hasOnToken)
             o.on_token = [job](int32_t id) { callCallback1(job->onToken.get(), ev::fromDouble(id)); };
-        try {
+        {
+            std::string _err;
+            try {
             auto out = runParakeet(*job, o);
             return makeParakeetResult(out.token_ids, out.token_frames);
         } catch (const std::exception& e) {
-            return ev::throwError(pre + e.what());
+                _err = pre + e.what();
+            }
+            return ev::throwError(_err);
         }
     }
 
@@ -334,7 +350,9 @@ void decorateParakeetModel(ObjectBuilder& b) {
         auto* w = modelSelf(self);
         if (!w) return ev::throwTypeError("createSession: not a ParakeetModel");
         if (!w->model || !w->model->loaded()) return ev::throwError("createSession: model is not loaded");
-        try {
+        {
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(w->device);
             auto sw = std::make_unique<HostParakeetSession>();
             sw->model = w->model;
@@ -343,7 +361,9 @@ void decorateParakeetModel(ObjectBuilder& b) {
             sw->session = w->model->make_session();
             return g_parakeetSessionClass.createInstance(std::move(sw));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("createSession: ") + e.what());
+                _err = std::string("createSession: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     });
 }
@@ -362,11 +382,17 @@ void decorateParakeetSession(ObjectBuilder& b) {
         auto* s = sessionSelf(self);
         if (!s) return ev::throwTypeError("reset: not a ParakeetSession");
         if (s->busy.isBusy()) return ev::throwError("reset: a transcribe is in flight on this model");
-        try {
+        {
+            bool _caught = false;
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(s->device);
             s->model->reset(s->session);
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("reset: ") + e.what());
+                _caught = true;
+                _err = std::string("reset: ") + e.what();
+            }
+            if (_caught) return ev::throwError(_err);
         }
         return ev::undefined();
     });

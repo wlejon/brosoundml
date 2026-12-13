@@ -143,10 +143,16 @@ Value jsStreamFeed(Value self, std::span<const Value> a) {
     std::vector<float> samples = readPcmArg(a, 0, ok);
     if (!ok || samples.empty())
         return ev::throwTypeError("stream.feed: samples must be a non-empty Float32Array");
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         listenStreamFeed(h->id, samples.data(), static_cast<int>(samples.size()));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("stream.feed: ") + e.what());
+            _caught = true;
+            _err = std::string("stream.feed: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     return ev::undefined();
 }

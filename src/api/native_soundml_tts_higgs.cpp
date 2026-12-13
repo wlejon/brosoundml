@@ -63,12 +63,13 @@ Value codecEncode(Value self, std::span<const Value> a) {
     if (!w->busy.tryClaim()) return ev::throwError("encode: an operation is already in flight on this codec");
     std::vector<int32_t> codes;
     int nf = 0;
-    try {
-        brotensor::DeviceScope scope(w->device);
-        codes = w->codec->encode(audio, &nf);
-    } catch (const std::exception& e) {
+    std::string err;
+    if (!runSoundmlCpp(err, [&] {
+            brotensor::DeviceScope scope(w->device);
+            codes = w->codec->encode(audio, &nf);
+        })) {
         w->busy.release();
-        return ev::throwError(std::string("encode: ") + e.what());
+        return ev::throwError("encode: " + err);
     }
     w->busy.release();
     ObjectBuilder obj;
@@ -114,12 +115,13 @@ Value codecDecode(Value self, std::span<const Value> a) {
                                   ") * numFrames");
     if (!w->busy.tryClaim()) return ev::throwError("decode: an operation is already in flight on this codec");
     brosoundml::AudioBuffer out;
-    try {
-        brotensor::DeviceScope scope(w->device);
-        out = w->codec->decode(codes, nq, nf);
-    } catch (const std::exception& e) {
+    std::string err;
+    if (!runSoundmlCpp(err, [&] {
+            brotensor::DeviceScope scope(w->device);
+            out = w->codec->decode(codes, nq, nf);
+        })) {
         w->busy.release();
-        return ev::throwError(std::string("decode: ") + e.what());
+        return ev::throwError("decode: " + err);
     }
     w->busy.release();
     return audioBufferToJs(out);

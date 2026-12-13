@@ -247,6 +247,30 @@ inline std::vector<float> readFloat32Array(Value v, bool* ok = nullptr) {
     return {};
 }
 
+// Zero-copy view of a Float32Array (falls back to copying Float64Array / JS array).
+struct Float32View {
+    const float* data = nullptr;
+    size_t count = 0;
+    std::vector<float> owned;
+    bool empty() const { return count == 0 || !data; }
+};
+
+inline Float32View viewFloat32Array(Value v) {
+    Float32View view;
+    if (ev::isTypedArray(v)) {
+        auto info = ev::typedArrayInfo(v);
+        if (info.data && info.elementKind == ev::elements::Float32) {
+            view.data = reinterpret_cast<const float*>(info.data);
+            view.count = info.elementCount;
+            return view;
+        }
+    }
+    view.owned = readFloat32Array(v);
+    view.data = view.owned.data();
+    view.count = view.owned.size();
+    return view;
+}
+
 // An Int32Array (or any integer typed array) view, or a number[] copied.
 inline std::vector<int32_t> readInt32Array(Value v, bool* ok = nullptr) {
     if (ok) *ok = false;
@@ -574,6 +598,29 @@ struct SpscSlots {
         }
     }
 };
+
+// Run a C++ soundml operation without calling ev::throwError inside a catch block.
+template <typename Fn>
+inline bool runSoundmlCpp(std::string& errOut, Fn&& fn) {
+    try {
+        fn();
+        return true;
+    } catch (const std::exception& e) {
+        errOut = e.what();
+        return false;
+    }
+}
+
+template <typename Fn>
+inline Value callSoundmlOp(const std::string& prefix, Fn&& fn) {
+    std::string errMsg;
+    try {
+        return fn();
+    } catch (const std::exception& e) {
+        errMsg = e.what();
+    }
+    return ev::throwError(prefix + errMsg);
+}
 
 // ---------------------------------------------------------------------------
 // Module installers (one per namespace file)

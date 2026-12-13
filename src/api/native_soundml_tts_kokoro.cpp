@@ -74,11 +74,15 @@ Value kokoroLoadVoice(Value self, std::span<const Value> a) {
     ev::Persistent opts(isObjectArg(a, 1) ? a[1] : ev::undefined());
     ev::Persistent onReady = getFunctionOpt(opts.get(), "onReady");
     if (!ev::isFunction(onReady.get())) {
-        try {
+        {
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(w->device);
             return makeVoice(w->model->load_voice(path));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("loadVoice: ") + e.what());
+                _err = std::string("loadVoice: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     }
     struct State {
@@ -122,11 +126,15 @@ Value kokoroCreateVoice(Value self, std::span<const Value> a) {
     std::vector<float> data = readFloat32Array(a[0]);
     if (data.empty()) return ev::throwTypeError("createVoice: data must be a non-empty Float32Array or number[]");
     const std::string name = isStringArg(a, 1) ? strAt(a, 1) : "custom";
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         return makeVoice(w->model->make_voice(data, name));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("createVoice: ") + e.what());
+            _err = std::string("createVoice: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -145,14 +153,18 @@ Value kokoroSynthesizeSync(Value self, std::span<const Value> a, bool traced) {
     float speed = 1.0f;
     if (isObjectArg(a, 2)) getFloatOpt(a[2], "speed", speed);
     if (w->busy.isBusy()) return ev::throwError(fn + ": an operation is already in flight on this model");
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         std::vector<int32_t> durations;
         brosoundml::KokoroTrace trace;
         auto buf = w->model->synthesize(ids, vw->voice, speed, &durations, {}, traced ? &trace : nullptr);
         return makeKokoroResult(buf.samples, buf.sample_rate, durations, traced ? &trace : nullptr);
     } catch (const std::exception& e) {
-        return ev::throwError(fn + ": " + e.what());
+            _err = fn + ": " + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -174,7 +186,10 @@ Value kokoroDecodeFromSync(Value self, std::span<const Value> a) {
     const int total = static_cast<int>(F0.size() / 2);
     const bool wantTrace = isObjectArg(a, 5) && getPropertyBool(a[5], "trace");
     if (w->busy.isBusy()) return ev::throwError("decodeFrom: an operation is already in flight on this model");
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         brosoundml::KokoroTrace trace;
         auto buf = w->model->decode_from(vw->voice, nph, asr, total, F0, N, {}, wantTrace ? &trace : nullptr);
@@ -185,7 +200,10 @@ Value kokoroDecodeFromSync(Value self, std::span<const Value> a) {
         }
         return out.get();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("decodeFrom: ") + e.what());
+            _caught = true;
+            _err = std::string("decodeFrom: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
 }
 
@@ -203,12 +221,16 @@ Value kokoroEncodePhonemes(Value self, std::span<const Value> a) {
     auto* w = kokoroSelf(self);
     if (!w) return ev::throwTypeError("encodePhonemes: not a Kokoro");
     if (!isStringArg(a, 0)) return ev::throwTypeError("encodePhonemes(ipa): string required");
-    try {
+    {
+        std::string _err;
+        try {
         if (!w->adapter)
             w->adapter = std::make_unique<brosoundml::g2p::PhonemeAdapter>(w->model->config().vocab);
         return makeInt32Array(w->adapter->encode(strAt(a, 0)));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("encodePhonemes: ") + e.what());
+            _err = std::string("encodePhonemes: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -221,7 +243,9 @@ Value kokoroCreateSession(Value self, std::span<const Value> a) {
     HostVoice* vw = hasArg(a, 0) && !ev::isUndefined(a[0]) ? voiceOf(a[0]) : nullptr;
     if (hasArg(a, 0) && !ev::isUndefined(a[0]) && !vw)
         return ev::throwTypeError("createSession(voice): voice must be a Voice (loadVoice/createVoice)");
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         auto sw = std::make_unique<HostKokoroSession>();
         sw->busy = w->busy;
@@ -230,7 +254,9 @@ Value kokoroCreateSession(Value self, std::span<const Value> a) {
         if (vw) sw->session = std::make_unique<brosoundml::KokoroSession>(w->model, vw->voice);
         return g_kokoroSessionClass.createInstance(std::move(sw));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("createSession: ") + e.what());
+            _err = std::string("createSession: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -284,15 +310,16 @@ Value kokoroSessionSynthesize(Value self, std::span<const Value> a) {
     job->wantTrace = getPropertyBool(opts.get(), "trace");
     job->onDone = getFunctionOpt(opts.get(), "onDone");
     if (!sw->busy.tryClaim()) return ev::throwError("synthesize: an operation is already in flight on this model");
-    try {
-        brotensor::DeviceScope scope(sw->device);
-        if (vw) {
-            if (!sw->session) sw->session = std::make_unique<brosoundml::KokoroSession>(sw->model, vw->voice);
-            else sw->session->set_voice(vw->voice);
-        }
-    } catch (const std::exception& e) {
+    std::string err;
+    if (!runSoundmlCpp(err, [&] {
+            brotensor::DeviceScope scope(sw->device);
+            if (vw) {
+                if (!sw->session) sw->session = std::make_unique<brosoundml::KokoroSession>(sw->model, vw->voice);
+                else sw->session->set_voice(vw->voice);
+            }
+        })) {
         sw->busy.release();
-        return ev::throwError(std::string("synthesize: ") + e.what());
+        return ev::throwError("synthesize: " + err);
     }
     job->gate = sw->busy;
     job->device = sw->device;

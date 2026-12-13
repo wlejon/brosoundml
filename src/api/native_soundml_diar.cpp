@@ -100,11 +100,15 @@ Value sortformerDiarize(Value self, std::span<const Value> a) {
     brosoundml::AudioBuffer audio;
     std::string err;
     if (!readAudioBuffer(a[0], audio, err)) return ev::throwTypeError("diarize: " + err);
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         return makeDiarization(w->model->diarize(audio));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("diarize: ") + e.what());
+            _err = std::string("diarize: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -114,7 +118,10 @@ Value sortformerCreateSession(Value self, std::span<const Value>) {
     auto* w = sortformerOf(self);
     if (!w) return ev::throwTypeError("createSession: not a Sortformer");
     if (!w->model || !w->model->loaded()) return ev::throwError("createSession: model is not loaded");
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         auto sw = std::make_unique<HostSortformerSession>();
         sw->model = w->model;
         sw->device = w->device;
@@ -125,7 +132,10 @@ Value sortformerCreateSession(Value self, std::span<const Value>) {
         }
         return g_sortformerSessionClass.createInstance(std::move(sw));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("createSession: ") + e.what());
+            _caught = true;
+            _err = std::string("createSession: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
 }
 
@@ -185,11 +195,15 @@ Value sessionFeed(Value self, std::span<const Value> a) {
     std::string err;
     if (!readAudioBuffer(a[0], audio, err)) return ev::throwTypeError("feed: " + err);
     const bool isLast = hasArg(a, 1) && ev::toBool(a[1]);
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(sw->device);
         return makeDiarization(sw->model->feed(sw->session, audio, isLast));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("feed: ") + e.what());
+            _err = std::string("feed: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -198,11 +212,17 @@ Value sessionReset(Value self, std::span<const Value>) {
     auto* sw = sessionOf(self);
     if (!sw) return ev::throwTypeError("reset: not a SortformerSession");
     if (sw->busy.isBusy()) return ev::throwError("reset: an operation is in flight on this model");
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(sw->device);
         sw->model->reset(sw->session);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("reset: ") + e.what());
+            _caught = true;
+            _err = std::string("reset: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     return ev::undefined();
 }
@@ -249,11 +269,15 @@ Value clusterDiarizeSync(Value self, std::span<const Value> a) {
     if (!readAudioBuffer(a[0], audio, err)) return ev::throwTypeError("diarize: " + err);
     brosoundml::ClusterDiarizer::Config cfg;
     if (hasArg(a, 1)) parseClusterConfig(a[1], cfg);
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         return makeDiarization(w->model->diarize(audio, cfg));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("diarize: ") + e.what());
+            _err = std::string("diarize: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -278,10 +302,16 @@ void decorateClusterDiarizer(ObjectBuilder& b) {
 // ---------------------------------------------------------------------------
 
 Value diarInit(Value, std::span<const Value>) {
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         brotensor::init();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.diar.init: ") + e.what());
+            _caught = true;
+            _err = std::string("bro.diar.init: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     return ev::undefined();
 }

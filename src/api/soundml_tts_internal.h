@@ -92,7 +92,6 @@ extern HostClass g_speakerEncoderClass;
 
 template <typename T>
 T* unwrapTtsAs(const HostClass& cls, Value v) {
-    if (!cls.isInstance(v)) return nullptr;
     return static_cast<T*>(cls.unwrap(v));
 }
 

@@ -29,11 +29,9 @@ Value runModelLoader(const char* fn, Value opts, const HostClass& cls,
     st->onReady = getFunctionOpt(optsRoot.get(), "onReady");
     st->onError = getFunctionOpt(optsRoot.get(), "onError");
     if (!ev::isFunction(st->onReady.get())) {
-        try {
+        return callSoundmlOp(st->fn + ": ", [&]() -> Value {
             return cls.createInstance(st->build());
-        } catch (const std::exception& e) {
-            return ev::throwError(st->fn + ": " + e.what());
-        }
+        });
     }
     auto work = [st](const std::atomic<bool>&) { st->w = st->build(); };
     auto done = [st](bool, const std::string& error) {

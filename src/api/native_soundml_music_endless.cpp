@@ -242,10 +242,16 @@ Value yue2Endless(Value self, std::span<const Value> a) {
         std::lock_guard<std::mutex> lk(jp->mu);
         jp->out.emplace_back(e);
     };
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         job->stream = std::make_unique<brosoundml::Yue2Endless>(*w->model, *vw->vae, std::move(o), onAudio, onEvent);
     } catch (const std::exception& e) {
-        return ev::throwTypeError(std::string("endless(opts): ") + e.what());
+            _caught = true;
+            _err = std::string("endless(opts): ") + e.what();
+        }
+        if (_caught) return ev::throwTypeError(_err);
     }
 
     if (!w->busy.tryClaim()) return ev::throwError("endless: an operation is already in flight on this model");

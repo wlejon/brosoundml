@@ -185,11 +185,15 @@ Value omniDecodeCodes(Value self, std::span<const Value> a) {
     if (nf <= 0 || static_cast<size_t>(nq) * static_cast<size_t>(nf) != codes.size())
         return ev::throwTypeError("decodeCodes: codes.length must equal numCodebooks (" +
                                   std::to_string(nq) + ") * numFrames");
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         return audioBufferToJs(w->model->decode_codes(codes, nf));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("decodeCodes: ") + e.what());
+            _err = std::string("decodeCodes: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -203,7 +207,9 @@ Value omniEncodeAudio(Value self, std::span<const Value> a) {
     if (!checkIdle(w, "encodeAudio")) return ev::undefined();
     if (w->decoderOnly)
         return ev::throwError("encodeAudio: the model was loaded with decoderOnly (no codec encoder)");
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         int nf = 0;
         std::vector<int32_t> codes = w->model->encode_audio(audio, &nf);
@@ -216,7 +222,9 @@ Value omniEncodeAudio(Value self, std::span<const Value> a) {
         obj.set("numCodebooks", ev::fromDouble(w->model->config().lm.num_codebooks));
         return obj.get();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("encodeAudio: ") + e.what());
+            _err = std::string("encodeAudio: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -252,11 +260,15 @@ Value omniCreatePrompt(Value self, std::span<const Value> a) {
 
     ev::Persistent onDone = getFunctionOpt(opts.get(), "onDone");
     if (!ev::isFunction(onDone.get())) {
-        try {
+        {
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(w->device);
             return promptToJs(w->model->create_prompt(ref, refText, preprocess));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("createPrompt: ") + e.what());
+                _err = std::string("createPrompt: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     }
 
@@ -304,11 +316,15 @@ Value omniSavePrompt(Value self, std::span<const Value> a) {
     if (!promptFromJs(a[0], nq, p, err)) return ev::throwTypeError("savePrompt: " + err);
     const std::string path = resolvePath(strAt(a, 1));
     if (PathRefusal r = checkWriteAccess(path)) return throwRefusal(r);
-    try {
+    {
+        std::string _err;
+        try {
         p.save(path);
         return ev::undefined();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("savePrompt: ") + e.what());
+            _err = std::string("savePrompt: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -318,10 +334,14 @@ Value omniLoadPrompt(Value self, std::span<const Value> a) {
     if (!isStringArg(a, 0)) return ev::throwTypeError("loadPrompt(path): path string required");
     const std::string path = resolvePath(strAt(a, 0));
     if (PathRefusal r = checkReadAccess({path})) return throwRefusal(r);
-    try {
+    {
+        std::string _err;
+        try {
         return promptToJs(brosoundml::OmniVoicePrompt::load(path));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("loadPrompt: ") + e.what());
+            _err = std::string("loadPrompt: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -342,10 +362,14 @@ Value omniEstimateFrames(Value self, std::span<const Value> a) {
         hasPrompt = readOmniPrompt(opts.get(), w->model->config().lm.num_codebooks, prompt, err);
         if (hasPrompt < 0) return ev::throwTypeError("estimateFrames: " + err);
     }
-    try {
+    {
+        std::string _err;
+        try {
         return ev::fromDouble(w->model->estimate_frames(text, params, hasPrompt ? &prompt : nullptr));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("estimateFrames: ") + e.what());
+            _err = std::string("estimateFrames: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -354,10 +378,14 @@ Value omniTokenize(Value self, std::span<const Value> a) {
     if (!w) return ev::throwTypeError("tokenize: not an OmniVoice");
     if (!isStringArg(a, 0)) return ev::throwTypeError("tokenize(text): text string required");
     if (!w->model || !w->model->loaded()) return ev::throwError("tokenize: model is not loaded");
-    try {
+    {
+        std::string _err;
+        try {
         return makeInt32Array(w->model->tokenize(strAt(a, 0)));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("tokenize: ") + e.what());
+            _err = std::string("tokenize: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -396,11 +424,17 @@ Value omniUnload(Value self, std::span<const Value>) {
     auto* w = omniSelf(self);
     if (!w) return ev::throwTypeError("unload: not an OmniVoice");
     if (w->busy.isBusy()) return ev::throwError("unload: an operation is in flight on this model");
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         w->model = std::make_shared<brosoundml::OmniVoice>();   // an unloaded pipeline
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("unload: ") + e.what());
+            _caught = true;
+            _err = std::string("unload: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     return ev::undefined();
 }

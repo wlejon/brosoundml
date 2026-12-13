@@ -21,7 +21,7 @@ struct HostRave {
 };
 
 HostRave* raveOf(Value v) {
-    return g_raveClass.isInstance(v) ? static_cast<HostRave*>(g_raveClass.unwrap(v)) : nullptr;
+    return static_cast<HostRave*>(g_raveClass.unwrap(v));
 }
 
 Value makeMultiBuffer(const std::vector<float>& samples, int sampleRate, int channels) {
@@ -40,22 +40,24 @@ Value raveEncode(Value self, std::span<const Value> a) {
     auto* w = raveOf(self);
     if (!w) return ev::throwTypeError("encode: not a Rave");
     if (!hasArg(a, 0)) return ev::throwTypeError("encode(audio): audio Float32Array required");
-    std::vector<float> audio = readFloat32Array(a[0]);
+    Float32View audio = viewFloat32Array(a[0]);
     if (audio.empty()) return ev::throwTypeError("encode: audio must be a non-empty Float32Array");
-    try {
-        brotensor::DeviceScope scope(w->device);
-        brosoundml::RaveLatent z = w->rave->encode(audio);
-        ObjectBuilder res;
-        {
-            ev::Persistent arr(makeFloat32Array(z.data));
-            res.set("latent", arr.get());
-        }
-        res.set("nLatent", ev::fromDouble(z.n_latent));
-        res.set("frames", ev::fromDouble(z.frames));
-        return res.get();
-    } catch (const std::exception& e) {
-        return ev::throwError(std::string("encode: ") + e.what());
+    brosoundml::RaveLatent z;
+    std::string err;
+    if (!runSoundmlCpp(err, [&] {
+            brotensor::DeviceScope scope(w->device);
+            z = w->rave->encode(audio.data, static_cast<int>(audio.count));
+        })) {
+        return ev::throwError("encode: " + err);
     }
+    ObjectBuilder res;
+    {
+        ev::Persistent arr(makeFloat32Array(z.data));
+        res.set("latent", arr.get());
+    }
+    res.set("nLatent", ev::fromDouble(z.n_latent));
+    res.set("frames", ev::fromDouble(z.frames));
+    return res.get();
 }
 
 // rave.decode(latent, frames, opts?) -> { samples, sampleRate, channels }
@@ -65,13 +67,9 @@ Value raveDecode(Value self, std::span<const Value> a) {
     auto* w = raveOf(self);
     if (!w) return ev::throwTypeError("decode: not a Rave");
     if (a.size() < 2) return ev::throwTypeError("decode(latent, frames): latent and frames required");
-    std::vector<float> latent = readFloat32Array(a[0]);
-    if (latent.empty()) return ev::throwTypeError("decode: latent must be a non-empty Float32Array");
     const int frames = i32At(a, 1, 0);
-    if (frames <= 0 || latent.size() % static_cast<size_t>(frames) != 0)
-        return ev::throwTypeError("decode: latent.length must be a positive multiple of frames");
-    const int nLatent = static_cast<int>(latent.size() / static_cast<size_t>(frames));
 
+    // Read opts before taking a zero-copy view of a[0] (property reads may GC).
     brosoundml::RaveDecodeOptions opts;
     bool widthSet = false;
     if (isObjectArg(a, 2)) {
@@ -90,17 +88,33 @@ Value raveDecode(Value self, std::span<const Value> a) {
     }
     if (opts.channels > 1 && !widthSet) opts.latent_pad_std = 1.0f;
 
-    try {
-        brotensor::DeviceScope scope(w->device);
-        if (opts.channels <= 1) {
-            brosoundml::AudioBuffer buf = w->rave->decode(latent.data(), nLatent, frames, opts);
-            return makeMultiBuffer(buf.samples, buf.sample_rate, 1);
-        }
-        brosoundml::RaveMultiBuffer buf = w->rave->decode_multi(latent.data(), nLatent, frames, opts);
-        return makeMultiBuffer(buf.samples, buf.sample_rate, buf.channels);
-    } catch (const std::exception& e) {
-        return ev::throwError(std::string("decode: ") + e.what());
+    Float32View latent = viewFloat32Array(a[0]);
+    if (latent.empty()) return ev::throwTypeError("decode: latent must be a non-empty Float32Array");
+    if (frames <= 0 || latent.count % static_cast<size_t>(frames) != 0)
+        return ev::throwTypeError("decode: latent.length must be a positive multiple of frames");
+    const int nLatent = static_cast<int>(latent.count / static_cast<size_t>(frames));
+
+    std::vector<float> samples;
+    int sampleRate = 0;
+    int channels = 1;
+    std::string err;
+    if (!runSoundmlCpp(err, [&] {
+            brotensor::DeviceScope scope(w->device);
+            if (opts.channels <= 1) {
+                brosoundml::AudioBuffer buf = w->rave->decode(latent.data, nLatent, frames, opts);
+                samples = std::move(buf.samples);
+                sampleRate = buf.sample_rate;
+                channels = 1;
+            } else {
+                brosoundml::RaveMultiBuffer buf = w->rave->decode_multi(latent.data, nLatent, frames, opts);
+                samples = std::move(buf.samples);
+                sampleRate = buf.sample_rate;
+                channels = buf.channels;
+            }
+        })) {
+        return ev::throwError("decode: " + err);
     }
+    return makeMultiBuffer(samples, sampleRate, channels);
 }
 
 void decorateRave(ObjectBuilder& b) {
@@ -137,10 +151,16 @@ void decorateRave(ObjectBuilder& b) {
 }
 
 Value raveInit(Value, std::span<const Value>) {
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         brotensor::init();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.rave.init: ") + e.what());
+            _caught = true;
+            _err = std::string("bro.rave.init: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     return ev::undefined();
 }

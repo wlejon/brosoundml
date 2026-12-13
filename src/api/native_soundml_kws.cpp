@@ -237,10 +237,16 @@ Value jsLoad(Value, std::span<const Value> a) {
     // init() BEFORE the device probe — the GPU backends only register on the
     // driver probe, so a probe before init() silently lands on CPU.
     brotensor::Device dev;
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         dev = autoDevice();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.kws.load: ") + e.what());
+            _caught = true;
+            _err = std::string("bro.kws.load: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     {
         std::string err;
@@ -248,7 +254,9 @@ Value jsLoad(Value, std::span<const Value> a) {
             return ev::throwTypeError("bro.kws.load: " + err);
     }
 
-    try {
+    {
+        std::string _err;
+        try {
         // Load the net once and share it (read-only) across every stream's
         // spotter. The weights live here exactly once.
         std::shared_ptr<const brosoundml::PhonemeNet> net;
@@ -274,7 +282,9 @@ Value jsLoad(Value, std::span<const Value> a) {
                 "), shared across streams");
         return ev::undefined();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.kws.load: ") + e.what());
+            _err = std::string("bro.kws.load: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -301,7 +311,9 @@ Value jsEnroll(Value self, std::span<const Value> a) {
         return ev::throwTypeError(
             "bro.kws.enroll: phonemeIds must be a non-empty Int32Array or number[] "
             "(use bro.tts.phonemize(text))");
-    try {
+    {
+        std::string _err;
+        try {
         brosoundml::SpotterConfig pol;
         const bool hasPol = readPolicyOverride(a, 2, *t->spotter, pol);
         const std::vector<int> idv(ids.begin(), ids.end());
@@ -311,7 +323,9 @@ Value jsEnroll(Value self, std::span<const Value> a) {
                 "' produced an empty template (only silence/suprasegmental ids?)");
         return ev::fromDouble(len);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.kws.enroll: ") + e.what());
+            _err = std::string("bro.kws.enroll: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -332,7 +346,9 @@ Value jsEnrollFromAudio(Value self, std::span<const Value> a) {
     std::vector<float> samples = readPcmArg(a, 1, ok);
     if (!ok || samples.empty())
         return ev::throwTypeError("bro.kws.enrollFromAudio: samples must be a non-empty Float32Array");
-    try {
+    {
+        std::string _err;
+        try {
         brosoundml::SpotterConfig pol;
         const bool hasPol = readPolicyOverride(a, 2, *t->spotter, pol);
         brotensor::DeviceScope scope(g_kws.device);
@@ -343,7 +359,9 @@ Value jsEnrollFromAudio(Value self, std::span<const Value> a) {
                 "' produced an empty template (silence-only audio?)");
         return ev::fromDouble(len);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.kws.enrollFromAudio: ") + e.what());
+            _err = std::string("bro.kws.enrollFromAudio: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -365,7 +383,9 @@ Value jsEnrollFromClasses(Value self, std::span<const Value> a) {
     if (ids.empty())
         return ev::throwTypeError(
             "bro.kws.enrollFromClasses: classIds must be a non-empty Int32Array or number[]");
-    try {
+    {
+        std::string _err;
+        try {
         brosoundml::SpotterConfig pol;
         const bool hasPol = readPolicyOverride(a, 2, *t->spotter, pol);
         const std::vector<int> idv(ids.begin(), ids.end());
@@ -375,7 +395,9 @@ Value jsEnrollFromClasses(Value self, std::span<const Value> a) {
                 "' produced an empty template (only silence-class ids?)");
         return ev::fromDouble(len);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.kws.enrollFromClasses: ") + e.what());
+            _err = std::string("bro.kws.enrollFromClasses: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -476,6 +498,7 @@ Value jsListen(Value self, std::span<const Value> a) {
         return ev::throwError(
             "bro.kws.listen: no templates enrolled on this stream (bro.kws.enroll first)");
 
+    std::string _err;
     try {
         t->names  = names;
         t->onSpot = onSpot;
@@ -509,8 +532,9 @@ Value jsListen(Value self, std::span<const Value> a) {
     } catch (const std::exception& e) {
         t->listening = true;   // let stopListening clear the partial state
         stopListening(t);
-        return ev::throwError(std::string("bro.kws.listen: ") + e.what());
+        _err = std::string("bro.kws.listen: ") + e.what();
     }
+    return ev::throwError(_err);
 }
 
 Value jsStop(Value self, std::span<const Value>) {
@@ -680,12 +704,18 @@ Value jsFeed(Value self, std::span<const Value> a) {
         return ev::undefined();
     }
     brosoundml::ListenFeedResult r;
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         // The host runs the device scope and delivers spots through the same
         // onSpots hook the live path uses (suspended-gated there).
         r = listenStreamFeedInline(t->streamId, samples.data(), n);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.kws.feed: ") + e.what());
+            _caught = true;
+            _err = std::string("bro.kws.feed: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     return makeEventArray(r.spots);
 }
@@ -794,10 +824,16 @@ void installKws(ObjectBuilder& bro) {
 
     ObjectBuilder kws;
     kws.def("init", 0, [](Value, std::span<const Value>) -> Value {
-        try {
+        {
+            bool _caught = false;
+            std::string _err;
+            try {
             brotensor::init();
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("bro.kws.init: ") + e.what());
+                _caught = true;
+                _err = std::string("bro.kws.init: ") + e.what();
+            }
+            if (_caught) return ev::throwError(_err);
         }
         return ev::undefined();
     });

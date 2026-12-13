@@ -625,21 +625,17 @@ void decorateYue2(ObjectBuilder& b) {
         auto* w = yue2Of(self);
         if (!w || !w->model || !w->model->loaded()) return ev::throwError("tokenize: model is not loaded");
         if (!isStringArg(a, 0)) return ev::throwTypeError("tokenize(text): text string required");
-        try {
+        return callSoundmlOp("tokenize: ", [&]() -> Value {
             return makeInt32Array(w->model->tokenize(strAt(a, 0)));
-        } catch (const std::exception& e) {
-            return ev::throwError(std::string("tokenize: ") + e.what());
-        }
+        });
     });
     b.def("detokenize", 1, [](Value self, std::span<const Value> a) -> Value {
         auto* w = yue2Of(self);
         if (!w || !w->model || !w->model->loaded()) return ev::throwError("detokenize: model is not loaded");
         if (!hasArg(a, 0)) return ev::throwTypeError("detokenize(ids): Int32Array required");
-        try {
+        return callSoundmlOp("detokenize: ", [&]() -> Value {
             return ev::fromUtf8(w->model->detokenize(readInt32Array(a[0])));
-        } catch (const std::exception& e) {
-            return ev::throwError(std::string("detokenize: ") + e.what());
-        }
+        });
     });
     b.def("embedTags", 2, music::yue2EmbedTags);
     b.def("embedCodecs", 2, music::yue2EmbedCodecs);
@@ -679,13 +675,11 @@ Value vaeDecode(Value self, std::span<const Value> a) {
     if (w->busy.isBusy()) return ev::throwError("decode: an operation is already in flight on this VAE");
 
     if (!ev::isFunction(onDone.get()) && !ev::isFunction(onChunk.get())) {
-        try {
+        return callSoundmlOp("decode: ", [&]() -> Value {
             brotensor::DeviceScope scope(w->device);
             return makeStereo(core > 0 ? w->vae->decode_tiled(lat.data(), frames, core, halo)
                                        : w->vae->decode(lat.data(), frames));
-        } catch (const std::exception& e) {
-            return ev::throwError(std::string("decode: ") + e.what());
-        }
+        });
     }
 
     struct Job {
@@ -795,13 +789,17 @@ Value vaeEncode(Value self, std::span<const Value> a) {
         return o.get();
     };
     if (!ev::isFunction(onDone.get())) {
-        try {
+        {
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(w->device);
             int frames = 0;
             std::vector<float> lat = w->vae->encode(in, &frames);
             return makeResult(lat, frames);
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("encode: ") + e.what());
+                _err = std::string("encode: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     }
     struct Job {
@@ -898,10 +896,16 @@ void decorateYue2Vae(ObjectBuilder& b) {
 // ── loaders ──────────────────────────────────────────────────────────────────
 
 Value musicInit(Value, std::span<const Value>) {
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         brotensor::init();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.music.init: ") + e.what());
+            _caught = true;
+            _err = std::string("bro.music.init: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     return ev::undefined();
 }

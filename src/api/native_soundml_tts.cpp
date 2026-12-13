@@ -52,10 +52,16 @@ bool loaderArgs(const char* fn, std::span<const Value> args, std::string& dir, b
 }
 
 Value ttsInit(Value, std::span<const Value>) {
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         brotensor::init();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.tts.init: ") + e.what());
+            _caught = true;
+            _err = std::string("bro.tts.init: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     return ev::undefined();
 }
@@ -295,14 +301,20 @@ Value setAssets(Value, std::span<const Value> a) {
 // bro.tts.phonemize(text) -> Int32Array (English; no language option yet)
 Value phonemize(Value, std::span<const Value> a) {
     if (!isStringArg(a, 0)) return ev::throwTypeError("phonemize(text): text required");
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         if (!g_phonemizer) {
             brotensor::init();
             g_phonemizer = buildPhonemizer();
         }
         return makeInt32Array(g_phonemizer->phonemizer->phonemize(strAt(a, 0)));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("phonemize: ") + e.what());
+            _caught = true;
+            _err = std::string("phonemize: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
 }
 

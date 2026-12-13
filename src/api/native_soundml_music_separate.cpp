@@ -149,11 +149,15 @@ Value separatorSeparate(Value self, std::span<const Value> a) {
     if (w->busy.isBusy()) return ev::throwError("separate: an operation is already in flight on this separator");
 
     if (!ev::isFunction(onDone.get())) {
-        try {
+        {
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(w->device);
             return makeSeparation(w->model->separate(in, so));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("separate: ") + e.what());
+                _err = std::string("separate: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     }
     struct Job {
@@ -287,10 +291,16 @@ Value musicWriteWav(Value, std::span<const Value> a) {
     std::string err;
     if (!readStereo(a[1], audio, err, rate)) return ev::throwTypeError("writeWav: " + err);
     if (isObjectArg(a, 2) && hasProperty(a[2], "sampleRate")) audio.sample_rate = rate;
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         audio.write_wav(path, bits);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("writeWav: ") + e.what());
+            _caught = true;
+            _err = std::string("writeWav: ") + e.what();
+        }
+        if (_caught) return ev::throwError(_err);
     }
     return ev::undefined();
 }

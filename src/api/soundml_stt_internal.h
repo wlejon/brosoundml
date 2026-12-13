@@ -117,7 +117,6 @@ extern HostClass g_qwenAsrStreamClass;
 
 template <typename T>
 T* unwrapAs(const HostClass& cls, Value v) {
-    if (!cls.isInstance(v)) return nullptr;
     return static_cast<T*>(cls.unwrap(v));
 }
 

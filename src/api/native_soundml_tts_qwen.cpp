@@ -127,7 +127,9 @@ Value qwenSynthesizeSync(Value self, std::span<const Value> a) {
     std::string err;
     if (!alignerReady(o, err)) return ev::throwTypeError("synthesize: " + err);
     if (w->busy.isBusy()) return ev::throwError("synthesize: an operation is already in flight on this model");
-    try {
+    {
+        std::string _err;
+        try {
         const std::string text = strAt(a, 0);
         brosoundml::QwenTtsTrace trace;
         brosoundml::AudioBuffer buf;
@@ -144,7 +146,9 @@ Value qwenSynthesizeSync(Value self, std::span<const Value> a) {
         return makeQwenResult(buf.samples, buf.sample_rate, o.wantTrace ? &trace : nullptr,
                               o.aligner.present() ? &words : nullptr);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("synthesize: ") + e.what());
+            _err = std::string("synthesize: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -166,7 +170,9 @@ Value qwenSynthesizeClone(Value self, std::span<const Value> a) {
         refPath = resolvePath(ev::toUtf8(a[1]));
         if (PathRefusal r = checkReadAccess({refPath})) return throwRefusal(r);
     }
-    try {
+    {
+        std::string _err;
+        try {
         const std::string text = strAt(a, 0);
         brosoundml::AudioBuffer ref;
         if (ev::isString(a[1])) {
@@ -184,7 +190,9 @@ Value qwenSynthesizeClone(Value self, std::span<const Value> a) {
         const auto words = alignWords(o, buf, text);
         return makeQwenResult(buf.samples, buf.sample_rate, nullptr, o.aligner.present() ? &words : nullptr);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("synthesizeClone: ") + e.what());
+            _err = std::string("synthesizeClone: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -201,7 +209,9 @@ Value qwenSynthesizeFromXvector(Value self, std::span<const Value> a) {
     std::string err;
     if (!alignerReady(o, err)) return ev::throwTypeError("synthesizeFromXvector: " + err);
     if (w->busy.isBusy()) return ev::throwError("synthesizeFromXvector: an operation is already in flight on this model");
-    try {
+    {
+        std::string _err;
+        try {
         const std::string text = strAt(a, 0);
         brosoundml::QwenTtsTrace trace;
         brosoundml::AudioBuffer buf;
@@ -214,7 +224,9 @@ Value qwenSynthesizeFromXvector(Value self, std::span<const Value> a) {
         return makeQwenResult(buf.samples, buf.sample_rate, o.wantTrace ? &trace : nullptr,
                               o.aligner.present() ? &words : nullptr);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("synthesizeFromXvector: ") + e.what());
+            _err = std::string("synthesizeFromXvector: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -234,11 +246,15 @@ Value qwenDecodeCodes(Value self, std::span<const Value> a) {
     if (nq <= 0 || nf <= 0 || static_cast<size_t>(nq) * static_cast<size_t>(nf) != codes.size())
         return ev::throwTypeError("decodeCodes: numQuantizers*numFrames must equal codes.length");
     if (w->busy.isBusy()) return ev::throwError("decodeCodes: an operation is already in flight on this model");
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         return audioBufferToJs(w->model->decode_codes(codes, nq, nf));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("decodeCodes: ") + e.what());
+            _err = std::string("decodeCodes: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -250,7 +266,9 @@ Value qwenEncodeAudio(Value self, std::span<const Value> a) {
     if (!readAudioArgs(a, 0, ref)) return ev::throwTypeError("encodeAudio(audio, opts?): audio must be a non-empty Float32Array");
     if (!w->model || !w->model->loaded()) return ev::throwError("encodeAudio: model is not loaded");
     if (w->busy.isBusy()) return ev::throwError("encodeAudio: an operation is already in flight on this model");
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         int nf = 0;
         std::vector<int32_t> codes = w->model->encode_audio(ref, &nf);
@@ -264,7 +282,9 @@ Value qwenEncodeAudio(Value self, std::span<const Value> a) {
         obj.set("numFrames", ev::fromDouble(nf));
         return obj.get();
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("encodeAudio: ") + e.what());
+            _err = std::string("encodeAudio: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -276,11 +296,15 @@ Value qwenEmbedSpeaker(Value self, std::span<const Value> a) {
     if (!readAudioArgs(a, 0, ref)) return ev::throwTypeError("embedSpeaker(audio, opts?): audio must be a non-empty Float32Array");
     if (!w->model || !w->model->loaded()) return ev::throwError("embedSpeaker: model is not loaded");
     if (w->busy.isBusy()) return ev::throwError("embedSpeaker: an operation is already in flight on this model");
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         return makeFloat32Array(w->model->embed_speaker(ref));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("embedSpeaker: ") + e.what());
+            _err = std::string("embedSpeaker: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -515,10 +539,14 @@ void decorateQwenTts(ObjectBuilder& b) {
         if (!w) return ev::throwTypeError("languageEmbedding: not a QwenTts");
         if (!isStringArg(a, 0)) return ev::throwTypeError("languageEmbedding(name): name string required");
         if (!w->model || !w->model->loaded()) return ev::throwError("languageEmbedding: model is not loaded");
-        try {
+        {
+            std::string _err;
+            try {
             return makeFloat32Array(w->model->language_embedding(strAt(a, 0)));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("languageEmbedding: ") + e.what());
+                _err = std::string("languageEmbedding: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     });
     b.def("speakerDialect", 1, [](Value self, std::span<const Value> a) -> Value {
@@ -532,7 +560,9 @@ void decorateQwenTts(ObjectBuilder& b) {
         auto* w = qwenSelf(self);
         if (!w) return ev::throwTypeError("createSession: not a QwenTts");
         if (!w->model || !w->model->loaded()) return ev::throwError("createSession: model is not loaded");
-        try {
+        {
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(w->device);
             auto sw = std::make_unique<HostQwenTtsSession>();
             sw->model = w->model;
@@ -541,7 +571,9 @@ void decorateQwenTts(ObjectBuilder& b) {
             sw->session = w->model->make_session();
             return g_qwenTtsSessionClass.createInstance(std::move(sw));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("createSession: ") + e.what());
+                _err = std::string("createSession: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     });
 }
@@ -560,11 +592,17 @@ void decorateQwenTtsSession(ObjectBuilder& b) {
         auto* s = sessionSelf(self);
         if (!s) return ev::throwTypeError("reset: not a QwenTtsSession");
         if (s->busy.isBusy()) return ev::throwError("reset: a synthesis is in flight on this model");
-        try {
+        {
+            bool _caught = false;
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(s->device);
             s->model->reset(s->session);
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("reset: ") + e.what());
+                _caught = true;
+                _err = std::string("reset: ") + e.what();
+            }
+            if (_caught) return ev::throwError(_err);
         }
         return ev::undefined();
     });
@@ -581,10 +619,14 @@ Value speakerEmbed(Value self, std::span<const Value> a) {
     ev::Persistent opts(isObjectArg(a, 1) ? a[1] : ev::undefined());
     ev::Persistent onDone = getFunctionOpt(opts.get(), "onDone");
     if (!ev::isFunction(onDone.get())) {
-        try {
+        {
+            std::string _err;
+            try {
             return makeFloat32Array(w->enc->embed(ref));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("embedSpeaker: ") + e.what());
+                _err = std::string("embedSpeaker: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     }
     struct State {

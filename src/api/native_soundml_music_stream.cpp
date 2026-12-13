@@ -608,10 +608,16 @@ Value yue2Stream(Value self, std::span<const Value> a) {
         std::lock_guard<std::mutex> lk(jp->mu);
         jp->out.emplace_back(e);
     };
-    try {
+    {
+        bool _caught = false;
+        std::string _err;
+        try {
         job->stream = std::make_unique<brosoundml::Yue2Stream>(*w->model, *vw->vae, std::move(o), onAudio, onEvent);
     } catch (const std::exception& e) {
-        return ev::throwTypeError(std::string("stream(opts): ") + e.what());
+            _caught = true;
+            _err = std::string("stream(opts): ") + e.what();
+        }
+        if (_caught) return ev::throwTypeError(_err);
     }
     for (auto& s : songs) job->stream->enqueue(std::move(s));
 
@@ -677,10 +683,14 @@ Value yue2EmbedTags(Value self, std::span<const Value> a) {
     if (!isStringArg(a, 0)) return ev::throwTypeError("embedTags(text, slots?): text string required");
     const int slots = i32At(a, 1, 12);
     if (slots < 0 || slots > 64) return ev::throwTypeError("embedTags: slots must be 0..64");
-    try {
+    {
+        std::string _err;
+        try {
         return makeFloat32Array(w->model->embed_tags(strAt(a, 0), slots));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("embedTags: ") + e.what());
+            _err = std::string("embedTags: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -690,10 +700,14 @@ Value yue2EmbedCodecs(Value self, std::span<const Value> a) {
     if (!hasArg(a, 0)) return ev::throwTypeError("embedCodecs(codecIds, slots?): Int32Array required");
     const int slots = i32At(a, 1, 12);
     if (slots < 1 || slots > 64) return ev::throwTypeError("embedCodecs: slots must be 1..64");
-    try {
+    {
+        std::string _err;
+        try {
         return makeFloat32Array(w->model->embed_codecs(readInt32Array(a[0]), slots));
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("embedCodecs: ") + e.what());
+            _err = std::string("embedCodecs: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 

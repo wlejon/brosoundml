@@ -279,7 +279,10 @@ Value runOp(const char* fn, Value self, HostClap* w, Value opts, std::function<R
     std::shared_ptr<brosoundml::Clap> model = w->model;
     const brotensor::Device dev = w->device;
     if (!ev::isFunction(onDone.get())) {
-        try {
+        {
+            bool _caught = false;
+            std::string _err;
+            try {
             R r;
             {
                 brotensor::DeviceScope scope(dev);
@@ -287,7 +290,10 @@ Value runOp(const char* fn, Value self, HostClap* w, Value opts, std::function<R
             }
             return toJs(r);
         } catch (const std::exception& e) {
-            return ev::throwError(pre + e.what());
+                _caught = true;
+                _err = pre + e.what();
+            }
+            if (_caught) return ev::throwError(_err);
         }
     }
     struct Job {

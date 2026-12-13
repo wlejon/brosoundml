@@ -245,6 +245,7 @@ Value jsListen(Value self, std::span<const Value> a) {
     if (!t) return ev::throwError("bro.wake.listen: no stream");
     stopTenant(t);   // implicit-stop on re-listen
 
+    std::string _err;
     try {
         auto wake = std::make_shared<brosoundml::WakeWord>(g_wake.net);
         wake->set_threshold(static_cast<float>(threshold));
@@ -272,8 +273,9 @@ Value jsListen(Value self, std::span<const Value> a) {
         return ev::undefined();
     } catch (const std::exception& e) {
         listenStreamSetWake(sid, nullptr, brotensor::Device::CPU, nullptr);
-        return ev::throwError(std::string("bro.wake.listen: ") + e.what());
+        _err = std::string("bro.wake.listen: ") + e.what();
     }
+    return ev::throwError(_err);
 }
 
 Value jsStop(Value self, std::span<const Value>) {
@@ -371,12 +373,16 @@ Value jsFeed(Value self, std::span<const Value> a) {
         listenStreamWriteRing(t->streamId, samples.data(), n);
         return ev::undefined();
     }
-    try {
+    {
+        std::string _err;
+        try {
         const brosoundml::ListenFeedResult r =
             listenStreamFeedInline(t->streamId, samples.data(), n);
         return ev::fromBool(r.wake_fired);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.wake.feed: ") + e.what());
+            _err = std::string("bro.wake.feed: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -459,10 +465,16 @@ void installWake(ObjectBuilder& bro) {
 
     ObjectBuilder wake;
     wake.def("init", 0, [](Value, std::span<const Value>) -> Value {
-        try {
+        {
+            bool _caught = false;
+            std::string _err;
+            try {
             brotensor::init();
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("bro.wake.init: ") + e.what());
+                _caught = true;
+                _err = std::string("bro.wake.init: ") + e.what();
+            }
+            if (_caught) return ev::throwError(_err);
         }
         return ev::undefined();
     });

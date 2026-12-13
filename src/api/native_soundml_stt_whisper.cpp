@@ -46,10 +46,14 @@ void decorateWhisperTokenizer(ObjectBuilder& b) {
         auto* w = tokSelf(self);
         if (!w || !w->tok) return ev::throwTypeError("encode: not a WhisperTokenizer");
         if (!isStringArg(a, 0)) return ev::throwTypeError("encode(text, addSpecial?): text required");
-        try {
+        {
+            std::string _err;
+            try {
             return makeInt32Array(w->tok->encode(strAt(a, 0), boolAt(a, 1)));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("encode: ") + e.what());
+                _err = std::string("encode: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     });
     // decode(ids, skipSpecial=false) -> string
@@ -59,10 +63,14 @@ void decorateWhisperTokenizer(ObjectBuilder& b) {
         bool ok = false;
         auto ids = readInt32Array(argAt(a, 0), &ok);
         if (!ok) return ev::throwTypeError("decode(ids): ids must be an Int32Array or number[]");
-        try {
+        {
+            std::string _err;
+            try {
             return ev::fromUtf8(w->tok->decode(ids, boolAt(a, 1)));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("decode: ") + e.what());
+                _err = std::string("decode: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     });
     // buildPrompt(language='en', task='transcribe', withTimestamps=true) -> Int32Array
@@ -72,10 +80,14 @@ void decorateWhisperTokenizer(ObjectBuilder& b) {
         std::string lang = isStringArg(a, 0) ? strAt(a, 0) : "en";
         std::string task = isStringArg(a, 1) ? strAt(a, 1) : "transcribe";
         const bool withTs = boolAt(a, 2, true);
-        try {
+        {
+            std::string _err;
+            try {
             return makeInt32Array(w->tok->build_prompt(lang, task, withTs));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("buildPrompt: ") + e.what());
+                _err = std::string("buildPrompt: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     });
     b.def("isTimestamp", 1, [](Value self, std::span<const Value> a) -> Value {
@@ -215,11 +227,15 @@ Value whisperTranscribe(Value modelVal, HostWhisperModel* model, HostWhisperSess
             o.on_token = [job](int32_t id) { callCallback1(job->onToken.get(), ev::fromDouble(id)); };
         if (job->hasOnWindow)
             o.on_window = [job](double start) { callCallback1(job->onWindow.get(), ev::fromDouble(start)); };
-        try {
+        {
+            std::string _err;
+            try {
             auto out = runWhisper(*job, o);
             return makeInt32Array(out.token_ids);
         } catch (const std::exception& e) {
-            return ev::throwError(pre + e.what());
+                _err = pre + e.what();
+            }
+            return ev::throwError(_err);
         }
     }
 
@@ -314,7 +330,9 @@ void decorateWhisperModel(ObjectBuilder& b) {
         auto* w = modelSelf(self);
         if (!w) return ev::throwTypeError("createSession: not a WhisperModel");
         if (!w->model || !w->model->loaded()) return ev::throwError("createSession: model is not loaded");
-        try {
+        {
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(w->device);
             auto sw = std::make_unique<HostWhisperSession>();
             sw->model = w->model;
@@ -323,7 +341,9 @@ void decorateWhisperModel(ObjectBuilder& b) {
             sw->session = w->model->make_session();
             return g_whisperSessionClass.createInstance(std::move(sw));
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("createSession: ") + e.what());
+                _err = std::string("createSession: ") + e.what();
+            }
+            return ev::throwError(_err);
         }
     });
 }
@@ -342,11 +362,17 @@ void decorateWhisperSession(ObjectBuilder& b) {
         auto* s = sessionSelf(self);
         if (!s) return ev::throwTypeError("reset: not a WhisperSession");
         if (s->busy.isBusy()) return ev::throwError("reset: a transcribe is in flight on this model");
-        try {
+        {
+            bool _caught = false;
+            std::string _err;
+            try {
             brotensor::DeviceScope scope(s->device);
             s->model->reset(s->session);
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("reset: ") + e.what());
+                _caught = true;
+                _err = std::string("reset: ") + e.what();
+            }
+            if (_caught) return ev::throwError(_err);
         }
         return ev::undefined();
     });

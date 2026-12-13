@@ -85,10 +85,14 @@ Value loadVoiceStyle(Value self, std::span<const Value> a) {
     if (!w->model || !w->model->loaded()) return ev::throwError("loadVoiceStyle: model is not loaded");
     const std::string path = resolvePath(strAt(a, 0));
     if (PathRefusal r = checkReadAccess({path})) return throwRefusal(r);
-    try {
+    {
+        std::string _err;
+        try {
         return makeStyleVoice(w->model->load_voice_style(path), std::filesystem::path(path).stem().string());
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("loadVoiceStyle: ") + e.what());
+            _err = std::string("loadVoiceStyle: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -120,12 +124,16 @@ Value synthesizeSync(Value self, std::span<const Value> a) {
     }
     if (!vw) return ev::throwTypeError("synthesize: opts.voice must be a SupertonicVoice (from loadVoiceStyle)");
     if (w->busy.isBusy()) return ev::throwError("synthesize: an operation is already in flight on this model");
-    try {
+    {
+        std::string _err;
+        try {
         brotensor::DeviceScope scope(w->device);
         auto buf = runSupertonic(*w->model, strAt(a, 0), o, vw->style);
         return makeAudioResult(buf.samples, buf.sample_rate);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("synthesize: ") + e.what());
+            _err = std::string("synthesize: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 

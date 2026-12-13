@@ -168,7 +168,9 @@ Value jsEnrollFromAudio(Value self, std::span<const Value> a) {
     std::vector<float> samples = readPcmArg(a, 1, ok);
     if (!ok || samples.empty())
         return ev::throwTypeError("bro.gesture.enrollFromAudio: samples must be a non-empty Float32Array");
-    try {
+    {
+        std::string _err;
+        try {
         brosoundml::GestureSpotter& g = ensureSpotter(t);
         brosoundml::GestureConfig pol = g.config();
         const bool hasPol = isObjectArg(a, 2);
@@ -178,7 +180,9 @@ Value jsEnrollFromAudio(Value self, std::span<const Value> a) {
                                               hasPol ? &pol : nullptr);
         return ev::fromDouble(beats);
     } catch (const std::exception& e) {
-        return ev::throwError(std::string("bro.gesture.enrollFromAudio: ") + e.what());
+            _err = std::string("bro.gesture.enrollFromAudio: ") + e.what();
+        }
+        return ev::throwError(_err);
     }
 }
 
@@ -273,6 +277,7 @@ Value jsListen(Value self, std::span<const Value> a) {
     if (names.empty())
         return ev::throwError(
             "bro.gesture.listen: no gestures enrolled on this stream (enrollFromAudio first)");
+    std::string _err;
     try {
         t->names     = names;
         t->onGesture = cb;
@@ -297,8 +302,9 @@ Value jsListen(Value self, std::span<const Value> a) {
     } catch (const std::exception& e) {
         t->listening = true;
         stopListening(t);
-        return ev::throwError(std::string("bro.gesture.listen: ") + e.what());
+        _err = std::string("bro.gesture.listen: ") + e.what();
     }
+    return ev::throwError(_err);
 }
 
 Value jsStop(Value self, std::span<const Value>) {
@@ -406,10 +412,16 @@ void installGesture(ObjectBuilder& bro) {
 
     ObjectBuilder ges;
     ges.def("init", 0, [](Value, std::span<const Value>) -> Value {
-        try {
+        {
+            bool _caught = false;
+            std::string _err;
+            try {
             brotensor::init();
         } catch (const std::exception& e) {
-            return ev::throwError(std::string("bro.gesture.init: ") + e.what());
+                _caught = true;
+                _err = std::string("bro.gesture.init: ") + e.what();
+            }
+            if (_caught) return ev::throwError(_err);
         }
         return ev::undefined();
     });
