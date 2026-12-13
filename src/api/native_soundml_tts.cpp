@@ -314,7 +314,7 @@ Value phonemize(Value, std::span<const Value> a) {
             _caught = true;
             _err = std::string("phonemize: ") + e.what();
         }
-        if (_caught) return ev::throwError(_err);
+        return _caught ? ev::throwError(_err) : ev::undefined();
     }
 }
 

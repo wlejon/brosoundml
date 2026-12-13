@@ -203,7 +203,7 @@ Value kokoroDecodeFromSync(Value self, std::span<const Value> a) {
             _caught = true;
             _err = std::string("decodeFrom: ") + e.what();
         }
-        if (_caught) return ev::throwError(_err);
+        return _caught ? ev::throwError(_err) : ev::undefined();
     }
 }
 

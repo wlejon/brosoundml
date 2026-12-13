@@ -135,7 +135,7 @@ Value sortformerCreateSession(Value self, std::span<const Value>) {
             _caught = true;
             _err = std::string("createSession: ") + e.what();
         }
-        if (_caught) return ev::throwError(_err);
+        return _caught ? ev::throwError(_err) : ev::undefined();
     }
 }
 
