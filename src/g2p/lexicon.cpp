@@ -277,7 +277,7 @@ Lexicon Lexicon::load(const std::string& path) {
         e.variant_count = ip[7];
         e.val_off       = rd_u32(ip + 8);
         e.val_len       = rd_u32(ip + 12);
-        if (e.key_off + e.key_len > I.key_blob_len) {
+        if (static_cast<std::uint64_t>(e.key_off) + e.key_len > I.key_blob_len) {
             fail("load", "index entry " + std::to_string(i) +
                  " key range outside key_blob");
         }

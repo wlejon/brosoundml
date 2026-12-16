@@ -17,6 +17,7 @@
 #include <exception>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -49,20 +50,41 @@ struct PcmRing {
     std::vector<float>         buf;
     std::atomic<std::uint64_t> writePos{0};
     std::atomic<std::uint64_t> readPos{0};
+    // Guards against concurrent JS + RT audio producer writes without locking
+    // on RT audio threads (tryWrite drops if contended; JS write yields briefly).
+    std::atomic<bool>          writerActive{false};
 
-    void write(const float* s, int n) {
-        if (n <= 0) return;
+    void writeLocked(const float* s, int n) {
         const std::size_t cap = buf.size();
         if (cap == 0) return;
         const std::uint64_t w = writePos.load(std::memory_order_relaxed);
         const std::uint64_t r = readPos.load(std::memory_order_acquire);
-        const std::size_t freeSpace = cap - static_cast<std::size_t>(w - r);
+        const std::uint64_t used = w - r;
+        const std::size_t freeSpace = used >= cap ? 0 : (cap - static_cast<std::size_t>(used));
         const int toWrite = static_cast<int>(
             std::min(static_cast<std::size_t>(n), freeSpace));
         for (int i = 0; i < toWrite; ++i) {
             buf[(w + static_cast<std::uint64_t>(i)) % cap] = s[i];
         }
         writePos.store(w + static_cast<std::uint64_t>(toWrite), std::memory_order_release);
+    }
+
+    // Non-blocking producer write for real-time audio callbacks.
+    void tryWrite(const float* s, int n) {
+        if (!s || n <= 0) return;
+        if (writerActive.exchange(true, std::memory_order_acquire)) return;
+        writeLocked(s, n);
+        writerActive.store(false, std::memory_order_release);
+    }
+
+    // Producer write for non-RT (JS / inline) callers.
+    void write(const float* s, int n) {
+        if (!s || n <= 0) return;
+        while (writerActive.exchange(true, std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        writeLocked(s, n);
+        writerActive.store(false, std::memory_order_release);
     }
 
     int read(std::vector<float>& out) {
@@ -80,41 +102,47 @@ struct PcmRing {
 };
 
 // ── Stream retention ring ─────────────────────────────────────────────────────
-// Captures the raw samples driving a stream (source-agnostic). Single producer
-// (feed thread) appends; the main thread reads a behind-the-head window. `cap`
-// is fixed once configured so slots are only reused after a full period — a read
-// of data comfortably behind `written` never races the writer.
+// Captures the raw samples driving a stream (source-agnostic). Protected by
+// `mu` because the inference worker thread writes via `write()` while the main
+// thread may reconfigure/disable/read via `applyRetention()` / `readAudio()`.
+// Never touched on real-time audio threads.
 struct Retention {
+    mutable std::mutex        mu;
     std::vector<float>        buf;            // ring; size == cap
     std::size_t               cap = 0;        // 0 = disabled
     int                       seconds = 0;
     int                       rate = 16000;
     int                       hop = 160;
-    std::atomic<std::int64_t> written{0};     // total samples ever written
+    std::int64_t              written = 0;    // total samples ever written
 
     void configure(int secs, int rate_, int hop_) {
+        std::lock_guard<std::mutex> lk(mu);
         rate = rate_ > 0 ? rate_ : 16000;
         hop  = hop_  > 0 ? hop_  : 160;
-        seconds = secs > 0 ? secs : 0;
+        constexpr int kMaxRetentionSeconds = 3600;
+        seconds = secs > 0 ? std::min(secs, kMaxRetentionSeconds) : 0;
         cap = static_cast<std::size_t>(seconds) * static_cast<std::size_t>(rate);
         buf.assign(cap, 0.0f);
-        written.store(0, std::memory_order_release);
+        written = 0;
     }
     void disable() {
+        std::lock_guard<std::mutex> lk(mu);
         cap = 0; seconds = 0;
         buf.clear(); buf.shrink_to_fit();
-        written.store(0, std::memory_order_release);
+        written = 0;
     }
     void restart() {                          // fresh stream: keep config, rewind
+        std::lock_guard<std::mutex> lk(mu);
         if (cap) std::fill(buf.begin(), buf.end(), 0.0f);
-        written.store(0, std::memory_order_release);
+        written = 0;
     }
 
-    // Producer thread. Append n samples.
+    // Producer thread (inference pump or inline main thread). Append n samples.
     void write(const float* s, int n) {
-        if (cap == 0 || n <= 0) return;
-        const std::int64_t w = written.load(std::memory_order_relaxed);
-        std::size_t pos = static_cast<std::size_t>(w % static_cast<std::int64_t>(cap));
+        if (!s || n <= 0) return;
+        std::lock_guard<std::mutex> lk(mu);
+        if (cap == 0) return;
+        std::size_t pos = static_cast<std::size_t>(written % static_cast<std::int64_t>(cap));
         std::size_t rem = static_cast<std::size_t>(n);
         const float* src = s;
         while (rem > 0) {
@@ -122,17 +150,21 @@ struct Retention {
             std::memcpy(&buf[pos], src, chunk * sizeof(float));
             src += chunk; pos += chunk; if (pos == cap) pos = 0; rem -= chunk;
         }
-        written.store(w + n, std::memory_order_release);
+        written += n;
     }
 
-    // Main thread. Copy absolute sample range [a, b) clamped to the held window.
-    int readSamples(std::int64_t a, std::int64_t b, std::vector<float>& out) {
+    // Main thread. Copy absolute frame range [startFrame, endFrame] clamped to the held window.
+    int readFrames(std::int64_t startFrame, std::int64_t endFrame, std::vector<float>& out) {
         out.clear();
-        if (cap == 0) return 0;
-        const std::int64_t w  = written.load(std::memory_order_acquire);
-        const std::int64_t lo = std::max<std::int64_t>(0, w - static_cast<std::int64_t>(cap));
-        a = std::max(a, lo);
-        b = std::min(b, w);
+        std::lock_guard<std::mutex> lk(mu);
+        if (cap == 0 || hop <= 0) return 0;
+        if (startFrame < 0) startFrame = 0;
+        if (endFrame < startFrame) return 0;
+        const std::int64_t a0 = startFrame * static_cast<std::int64_t>(hop);
+        const std::int64_t b0 = (endFrame + 1) * static_cast<std::int64_t>(hop);
+        const std::int64_t lo = std::max<std::int64_t>(0, written - static_cast<std::int64_t>(cap));
+        const std::int64_t a = std::max(a0, lo);
+        const std::int64_t b = std::min(b0, written);
         if (b <= a) return 0;
         const std::size_t count = static_cast<std::size_t>(b - a);
         out.resize(count);
@@ -147,12 +179,20 @@ struct Retention {
     }
 
     std::int64_t streamFrame() const {
-        return written.load(std::memory_order_acquire) / static_cast<std::int64_t>(hop);
+        std::lock_guard<std::mutex> lk(mu);
+        return hop > 0 ? written / static_cast<std::int64_t>(hop) : 0;
     }
-    std::int64_t heldFrames() const {
-        const std::int64_t w = written.load(std::memory_order_acquire);
-        const std::int64_t held = std::min<std::int64_t>(w, static_cast<std::int64_t>(cap));
-        return held / static_cast<std::int64_t>(hop);
+    ListenRetentionInfo snapshotInfo() const {
+        std::lock_guard<std::mutex> lk(mu);
+        ListenRetentionInfo info;
+        info.active      = cap != 0;
+        info.seconds     = seconds;
+        info.rate        = rate;
+        info.hop         = hop;
+        info.streamFrame = hop > 0 ? written / static_cast<std::int64_t>(hop) : 0;
+        const std::int64_t held = std::min<std::int64_t>(written, static_cast<std::int64_t>(cap));
+        info.heldFrames  = hop > 0 ? held / static_cast<std::int64_t>(hop) : 0;
+        return info;
     }
 };
 
@@ -174,6 +214,9 @@ public:
             return false;
         }
 
+        char rateBuf[32];
+        std::snprintf(rateBuf, sizeof(rateBuf), "%d", targetRate);
+
         pid_t pid = ::fork();
         if (pid < 0) {
             err = "system loopback capture failed to fork capture process";
@@ -190,13 +233,12 @@ public:
             ::close(out_pipe[1]);
             ::close(err_pipe[1]);
 
-            std::string rateStr = std::to_string(targetRate);
             char* argv[] = {
                 const_cast<char*>("parec"),
                 const_cast<char*>("-d"),
                 const_cast<char*>("@DEFAULT_MONITOR@"),
                 const_cast<char*>("--rate"),
-                const_cast<char*>(rateStr.c_str()),
+                rateBuf,
                 const_cast<char*>("--channels=1"),
                 const_cast<char*>("--format=float32le"),
                 const_cast<char*>("--raw"),
@@ -210,7 +252,7 @@ public:
                 const_cast<char*>("--target"),
                 const_cast<char*>("@DEFAULT_MONITOR@"),
                 const_cast<char*>("--rate"),
-                const_cast<char*>(rateStr.c_str()),
+                rateBuf,
                 const_cast<char*>("--channels=1"),
                 const_cast<char*>("--format=f32"),
                 const_cast<char*>("-a"),
@@ -381,7 +423,7 @@ struct ListenStream {
             tapCfg.onRevoked   = onRevoked;
             const broaudio::MicTapId tap = audio->addMicTap(
                 tapCfg,
-                [ringRef](const float* s, int n) { ringRef->write(s, n); });
+                [ringRef](const float* s, int n) { ringRef->tryWrite(s, n); });
             if (tap == broaudio::kInvalidMicTapId) {
                 throw std::runtime_error("listen host: addMicTap failed");
             }
@@ -407,7 +449,7 @@ struct ListenStream {
                 cfg.mono       = true;   // channel-select reserved (source.channel)
                 cfg.onRevoked  = onRevoked;
                 auto cap = std::make_unique<broaudio::LoopbackCapture>();
-                if (cap->start(cfg, [ringRef](const float* s, int n) { ringRef->write(s, n); })) {
+                if (cap->start(cfg, [ringRef](const float* s, int n) { ringRef->tryWrite(s, n); })) {
                     loopback = std::move(cap);
                     started = true;
                 }
@@ -417,7 +459,7 @@ struct ListenStream {
                 if (source.kind == ListenSource::Kind::SystemLoopback) {
                     auto cap = std::make_unique<LinuxSystemLoopbackCapture>();
                     std::string err;
-                    if (!cap->start(rate, [ringRef](const float* s, int n) { ringRef->write(s, n); }, err)) {
+                    if (!cap->start(rate, [ringRef](const float* s, int n) { ringRef->tryWrite(s, n); }, err)) {
                         throw std::runtime_error("listen host: system loopback capture failed on Linux: " +
                                                  (err.empty() ? "audio server connection failed" : err));
                     }
@@ -532,14 +574,7 @@ struct ListenStream {
 
     int readAudio(std::int64_t startFrame, std::int64_t endFrame,
                   std::vector<float>& out) {
-        out.clear();
-        if (retention.cap == 0) return 0;
-        const int hop = retention.hop;
-        if (startFrame < 0) startFrame = 0;
-        if (endFrame < startFrame) return 0;
-        const std::int64_t a = startFrame * hop;
-        const std::int64_t b = (endFrame + 1) * hop;
-        return retention.readSamples(a, b, out);
+        return retention.readFrames(startFrame, endFrame, out);
     }
 };
 
@@ -767,16 +802,9 @@ int listenStreamReadAudio(StreamId id, std::int64_t startFrame,
 }
 
 ListenRetentionInfo listenStreamRetentionInfo(StreamId id) {
-    ListenRetentionInfo info;
     ListenStream* s = g_mgr.find(id);
-    if (!s) return info;
-    info.active      = s->retention.cap != 0;
-    info.seconds     = s->retention.seconds;
-    info.rate        = s->retention.rate;
-    info.hop         = s->retention.hop;
-    info.streamFrame = s->retention.streamFrame();
-    info.heldFrames  = s->retention.heldFrames();
-    return info;
+    if (!s) return ListenRetentionInfo{};
+    return s->retention.snapshotInfo();
 }
 
 }  // namespace brosoundml::api

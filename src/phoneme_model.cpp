@@ -3,6 +3,9 @@
 #endif
 
 #include "phoneme_model_internal.h"
+#if !defined(_WIN32)
+#include <sys/types.h>
+#endif
 
 namespace brosoundml {
 namespace {
@@ -11,11 +14,34 @@ constexpr std::uint32_t kMagic   = 0x314D5042u;   // 'B''P''M''1'
 constexpr std::uint32_t kVersion = 1u;
 
 struct Reader {
-    std::FILE* fp = nullptr; std::string path;
+    std::FILE* fp = nullptr; std::string path; std::uint64_t total_bytes = 0;
     ~Reader() { if (fp) std::fclose(fp); }
     void open(const std::string& p) {
         path = p; fp = std::fopen(p.c_str(), "rb");
         if (!fp) fail("phoneme_model::load", "could not open '" + p + "'");
+#if defined(_WIN32)
+        if (_fseeki64(fp, 0, SEEK_END) == 0) {
+            const std::int64_t end = _ftelli64(fp);
+            total_bytes = end > 0 ? static_cast<std::uint64_t>(end) : 0u;
+            _fseeki64(fp, 0, SEEK_SET);
+        }
+#else
+        if (fseeko(fp, 0, SEEK_END) == 0) {
+            const off_t end = ftello(fp);
+            total_bytes = end > 0 ? static_cast<std::uint64_t>(end) : 0u;
+            fseeko(fp, 0, SEEK_SET);
+        }
+#endif
+    }
+    std::uint64_t remaining() const {
+        if (!fp) return 0;
+#if defined(_WIN32)
+        const std::int64_t pos = _ftelli64(fp);
+#else
+        const off_t pos = ftello(fp);
+#endif
+        if (pos < 0 || static_cast<std::uint64_t>(pos) > total_bytes) return 0;
+        return total_bytes - static_cast<std::uint64_t>(pos);
     }
     void rd(void* d, std::size_t n) {
         if (std::fread(d, 1, n, fp) != n)
@@ -25,7 +51,10 @@ struct Reader {
     std::uint16_t u16() { std::uint16_t v; rd(&v, 2); return v; }
     std::uint8_t  u8 () { std::uint8_t  v; rd(&v, 1); return v; }
     float         f32() { float v; rd(&v, 4); return v; }
-    std::string   str(std::size_t n) { std::string s(n, '\0'); rd(s.data(), n); return s; }
+    std::string   str(std::size_t n) {
+        if (n > remaining()) fail("phoneme_model::load", "string extends past EOF in '" + path + "'");
+        std::string s(n, '\0'); rd(s.data(), n); return s;
+    }
 };
 struct Writer {
     std::FILE* fp = nullptr; std::string path;
@@ -62,9 +91,13 @@ bt::Tensor read_tensor(Reader& r, const std::string& want, int rows, int cols,
     const int cc = static_cast<int>(r.u32());
     if (name != want)
         fail("phoneme_model::load", "expected '" + want + "' got '" + name + "'");
-    if (rr != rows || cc != cols)
+    if (rr != rows || cc != cols || rr < 0 || cc < 0)
         fail("phoneme_model::load", "tensor '" + name + "' shape mismatch");
-    std::vector<float> buf(static_cast<std::size_t>(rr) * cc);
+    const std::uint64_t nbytes =
+        static_cast<std::uint64_t>(rr) * static_cast<std::uint64_t>(cc) * sizeof(float);
+    if (nbytes > r.remaining())
+        fail("phoneme_model::load", "tensor '" + name + "' extends past EOF");
+    std::vector<float> buf(static_cast<std::size_t>(rr) * static_cast<std::size_t>(cc));
     r.rd(buf.data(), buf.size() * sizeof(float));
     return bt::Tensor::from_host_on(bt::Device::CPU, buf.data(), rr, cc).to(dev);
 }
@@ -248,6 +281,64 @@ PhonemeNet PhonemeNet::load(const std::string& path, bt::Device device) {
     if (cm.num_classes != c.num_classes)
         fail("PhonemeNet::load", "class-map K mismatch with header");
     const std::uint32_t num = r.u32();
+
+    // Validate header dimensions and expected weight payload against remaining
+    // file bytes before PhonemeNet::make() allocates tensors.
+    auto check_range = [](int v, int lo, int hi, const char* name) {
+        if (v < lo || v > hi) fail("PhonemeNet::load", std::string("invalid header ") + name);
+    };
+    check_range(c.sample_rate, 1, 1000000, "sample_rate");
+    check_range(c.n_fft, 1, 65536, "n_fft");
+    check_range(c.win_length, 1, c.n_fft, "win_length");
+    check_range(c.hop_length, 1, c.win_length, "hop_length");
+    check_range(c.n_mels, 1, 4096, "n_mels");
+    check_range(c.c_stem, 1, 8192, "c_stem");
+    check_range(c.stem_kf, 1, 64, "stem_kf");
+    check_range(c.stem_kt, 1, 64, "stem_kt");
+    check_range(c.stem_sf, 1, 64, "stem_sf");
+    check_range(c.dw_kf, 1, 64, "dw_kf");
+    check_range(c.dw_kt, 1, 64, "dw_kt");
+    check_range(c.ssn_subbands, 1, 256, "ssn_subbands");
+    check_range(c.num_classes, 1, 65536, "num_classes");
+
+    const std::uint64_t rem = r.remaining();
+    std::uint64_t expected_tensors = on_disk_fused ? 2u : 6u;
+    std::uint64_t expected_floats =
+        static_cast<std::uint64_t>(c.c_stem) * c.stem_kf * c.stem_kt + c.c_stem +
+        (on_disk_fused ? 0u : 4u * static_cast<std::uint64_t>(c.c_stem));
+    int cin = c.c_stem;
+    int Hin = (c.n_mels + 2 * ((c.stem_kf - 1) / 2) - c.stem_kf) / c.stem_sf + 1;
+    if (Hin <= 0) fail("PhonemeNet::load", "non-positive stem frequency height");
+    for (int s = 0; s < PhonemeNetConfig::n_stages; ++s) {
+        check_range(c.c[s], 1, 8192, "stage channels");
+        check_range(c.fstride[s], 1, 64, "stage fstride");
+        check_range(c.tdil[s], 1, 1024, "stage tdil");
+        check_range(c.n_blocks[s], 0, 256, "stage n_blocks");
+        for (int bidx = 0; bidx < c.n_blocks[s]; ++bidx) {
+            const bool transition = (bidx == 0);
+            const std::uint64_t co = static_cast<std::uint64_t>(c.c[s]);
+            const std::uint64_t ci = static_cast<std::uint64_t>(transition ? cin : c.c[s]);
+            const int fsf = transition ? c.fstride[s] : 1;
+            const int pf = (c.dw_kf - 1) / 2;
+            Hin = (Hin + 2 * pf - c.dw_kf) / fsf + 1;
+            if (Hin <= 0) fail("PhonemeNet::load", "non-positive block frequency height");
+            expected_tensors += transition ? (on_disk_fused ? 10u : 26u) : (on_disk_fused ? 6u : 14u);
+            if (transition) {
+                expected_floats += 2u * (co * ci + co);
+                if (!on_disk_fused) expected_floats += 8u * co;
+            }
+            expected_floats += co * c.dw_kf + co + co * c.dw_kt + co + co * co + co;
+            if (!on_disk_fused) expected_floats += 8u * co;
+            cin = c.c[s];
+        }
+    }
+    expected_tensors += 2u;  // head W, b
+    expected_floats += static_cast<std::uint64_t>(c.num_classes) * cin + c.num_classes;
+    if (expected_tensors != num)
+        fail("PhonemeNet::load", "tensor count mismatch");
+    const std::uint64_t min_bytes = expected_floats * sizeof(float) + expected_tensors * 10u;
+    if (min_bytes > rem)
+        fail("PhonemeNet::load", "checkpoint truncated for declared architecture");
 
     PhonemeNet m = PhonemeNet::make(c, cm, device);
     m.impl_->fused = on_disk_fused;

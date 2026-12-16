@@ -30,6 +30,7 @@ struct AsyncJob {
 struct Registry {
     std::mutex m;
     std::vector<std::shared_ptr<AsyncJob>> jobs;
+    bool ticking = false;
 };
 
 Registry& registry() {
@@ -122,6 +123,14 @@ Value launchAsyncJob(AsyncWorkFn work, AsyncPollFn poll, AsyncDoneFn done) {
 
 void tickAsyncJobs() {
     Registry& reg = registry();
+    if (reg.ticking) return;
+    struct TickGuard {
+        bool& flag;
+        ~TickGuard() { flag = false; }
+    };
+    reg.ticking = true;
+    TickGuard guard{reg.ticking};
+
     std::vector<std::shared_ptr<AsyncJob>> snapshot;
     {
         std::lock_guard<std::mutex> lock(reg.m);
@@ -131,16 +140,21 @@ void tickAsyncJobs() {
     for (auto& job : snapshot) {
         if (job->poll) job->poll();
         if (!job->workDone.load(std::memory_order_acquire)) continue;
+        bool erased = false;
         {
             // Remove BEFORE done(): done() may launch a new job on this
             // model, and must never see this one still registered.
             std::lock_guard<std::mutex> lock(reg.m);
             auto& v = reg.jobs;
             for (size_t i = 0; i < v.size(); ++i) {
-                if (v[i] == job) { v.erase(v.begin() + static_cast<std::ptrdiff_t>(i)); break; }
+                if (v[i] == job) {
+                    v.erase(v.begin() + static_cast<std::ptrdiff_t>(i));
+                    erased = true;
+                    break;
+                }
             }
         }
-        finishJob(job);
+        if (erased) finishJob(job);
     }
 }
 

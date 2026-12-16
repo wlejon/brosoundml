@@ -88,6 +88,11 @@ void OmniVoicePrompt::save(const std::string& path) const {
 OmniVoicePrompt OmniVoicePrompt::load(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) fail("cannot read '" + path + "'");
+    f.seekg(0, std::ios::end);
+    const std::streampos end_pos = f.tellg();
+    if (end_pos < 24) fail("truncated OVCP header in '" + path + "'");
+    const std::uint64_t file_bytes = static_cast<std::uint64_t>(end_pos);
+    f.seekg(0, std::ios::beg);
     char magic[4];
     f.read(magic, 4);
     if (!f || std::memcmp(magic, "OVCP", 4) != 0) fail("'" + path + "' is not an OmniVoice prompt (OVCP)");
@@ -100,11 +105,17 @@ OmniVoicePrompt OmniVoicePrompt::load(const std::string& path) {
     f.read(reinterpret_cast<char*>(&p.rms), 4);
     const int32_t nb = static_cast<int32_t>(r32());
     if (!f || C < 0 || T < 0 || nb < 0 || C > 64) fail("malformed OVCP header in '" + path + "'");
+    const std::uint64_t rem = file_bytes - 24u;
+    const std::uint64_t codes_count = static_cast<std::uint64_t>(C) * static_cast<std::uint64_t>(T);
+    const std::uint64_t codes_bytes = codes_count * 4u;
+    if (static_cast<std::uint64_t>(nb) > rem || codes_bytes > rem - static_cast<std::uint64_t>(nb)) {
+        fail("OVCP payload exceeds file size in '" + path + "'");
+    }
     p.text.resize(static_cast<std::size_t>(nb));
     if (nb) f.read(p.text.data(), nb);
     p.num_frames = T;
-    p.codes.resize(static_cast<std::size_t>(C) * static_cast<std::size_t>(T));
-    if (!p.codes.empty()) f.read(reinterpret_cast<char*>(p.codes.data()), static_cast<std::streamsize>(p.codes.size() * 4));
+    p.codes.resize(static_cast<std::size_t>(codes_count));
+    if (!p.codes.empty()) f.read(reinterpret_cast<char*>(p.codes.data()), static_cast<std::streamsize>(codes_bytes));
     if (!f) fail("truncated OVCP file '" + path + "'");
     return p;
 }

@@ -20,8 +20,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <utility>
+#if !defined(_WIN32)
+#include <sys/types.h>
+#endif
 
 namespace bt = brotensor;
 
@@ -321,6 +325,30 @@ void DecoderLora::adam_step(float lr, float beta1, float beta2, float eps) {
 // load(); load only restores parameter values.
 
 namespace {
+struct FileGuard {
+    std::FILE* fp = nullptr;
+    ~FileGuard() { if (fp) std::fclose(fp); }
+    FileGuard() = default;
+    explicit FileGuard(std::FILE* f) : fp(f) {}
+    FileGuard(const FileGuard&) = delete;
+    FileGuard& operator=(const FileGuard&) = delete;
+};
+
+std::uint64_t file_remaining_bytes(std::FILE* f) {
+#if defined(_WIN32)
+    const std::int64_t cur = _ftelli64(f);
+    if (cur < 0 || _fseeki64(f, 0, SEEK_END) != 0) return 0;
+    const std::int64_t end = _ftelli64(f);
+    _fseeki64(f, cur, SEEK_SET);
+#else
+    const off_t cur = ftello(f);
+    if (cur < 0 || fseeko(f, 0, SEEK_END) != 0) return 0;
+    const off_t end = ftello(f);
+    fseeko(f, cur, SEEK_SET);
+#endif
+    return (end > cur) ? static_cast<std::uint64_t>(end - cur) : 0u;
+}
+
 void write_tensor(std::FILE* f, const bt::Tensor& t) {
     const std::int32_t r = t.rows, c = t.cols;
     std::fwrite(&r, sizeof(r), 1, f);
@@ -328,12 +356,23 @@ void write_tensor(std::FILE* f, const bt::Tensor& t) {
     std::vector<float> h = t.to_host_vector();
     std::fwrite(h.data(), sizeof(float), h.size(), f);
 }
-bt::Tensor read_tensor(std::FILE* f, bt::Device dev) {
+bt::Tensor read_tensor(std::FILE* f, bt::Device dev, std::uint64_t& remaining) {
     std::int32_t r = 0, c = 0;
-    if (std::fread(&r, sizeof(r), 1, f) != 1 || std::fread(&c, sizeof(c), 1, f) != 1)
+    if (remaining < sizeof(r) + sizeof(c) ||
+        std::fread(&r, sizeof(r), 1, f) != 1 || std::fread(&c, sizeof(c), 1, f) != 1)
         throw std::runtime_error("DecoderLora::load: truncated tensor header");
-    std::vector<float> h(static_cast<std::size_t>(r) * c);
-    if (std::fread(h.data(), sizeof(float), h.size(), f) != h.size())
+    remaining -= sizeof(r) + sizeof(c);
+    if (r < 0 || c < 0)
+        throw std::runtime_error("DecoderLora::load: negative tensor dimension");
+    const std::uint64_t numel = static_cast<std::uint64_t>(r) * static_cast<std::uint64_t>(c);
+    if (numel > std::numeric_limits<std::uint64_t>::max() / sizeof(float))
+        throw std::runtime_error("DecoderLora::load: tensor size overflow");
+    const std::uint64_t nbytes = numel * sizeof(float);
+    if (nbytes > remaining)
+        throw std::runtime_error("DecoderLora::load: tensor extends past EOF");
+    remaining -= nbytes;
+    std::vector<float> h(static_cast<std::size_t>(numel));
+    if (!h.empty() && std::fread(h.data(), sizeof(float), h.size(), f) != h.size())
         throw std::runtime_error("DecoderLora::load: truncated tensor data");
     return bt::Tensor::from_host_on(dev, h.data(), r, c);
 }
@@ -341,7 +380,8 @@ constexpr char kMagic[8] = {'E', 'L', 'R', 'A', '1', 0, 0, 0};
 }  // namespace
 
 void DecoderLora::save(const std::string& path) const {
-    std::FILE* f = std::fopen(path.c_str(), "wb");
+    FileGuard fg(std::fopen(path.c_str(), "wb"));
+    std::FILE* f = fg.fp;
     if (!f) throw std::runtime_error("DecoderLora::save: cannot open " + path);
     std::fwrite(kMagic, 1, 8, f);
     const std::int32_t rank = rank_, sd = style_dim_, gh = gate_.hidden;
@@ -361,38 +401,44 @@ void DecoderLora::save(const std::string& path) const {
     for (const auto& pr : bb_) { write_ad(pr[0]); write_ad(pr[1]); }
     for (const auto& a : noise_) for (const auto& ad : a) write_ad(ad);
     for (const auto& a : res_)   for (const auto& ad : a) write_ad(ad);
-    std::fclose(f);
 }
 
 void DecoderLora::load(const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
+    FileGuard fg(std::fopen(path.c_str(), "rb"));
+    std::FILE* f = fg.fp;
     if (!f) throw std::runtime_error("DecoderLora::load: cannot open " + path);
+    std::uint64_t remaining = file_remaining_bytes(f);
     char magic[8];
-    if (std::fread(magic, 1, 8, f) != 8 ||
+    if (remaining < 8 || std::fread(magic, 1, 8, f) != 8 ||
         std::memcmp(magic, kMagic, 8) != 0) {
-        std::fclose(f);
         throw std::runtime_error("DecoderLora::load: bad magic in " + path);
     }
+    remaining -= 8;
     std::int32_t rank = 0, sd = 0, gh = 0; float scale = 0.0f;
-    std::fread(&rank, sizeof(rank), 1, f);
-    std::fread(&sd, sizeof(sd), 1, f);
-    std::fread(&scale, sizeof(scale), 1, f);
-    std::fread(&gh, sizeof(gh), 1, f);
-    if (rank != rank_ || sd != style_dim_)
+    if (remaining < 16 ||
+        std::fread(&rank, sizeof(rank), 1, f) != 1 ||
+        std::fread(&sd, sizeof(sd), 1, f) != 1 ||
+        std::fread(&scale, sizeof(scale), 1, f) != 1 ||
+        std::fread(&gh, sizeof(gh), 1, f) != 1) {
+        throw std::runtime_error("DecoderLora::load: truncated header in " + path);
+    }
+    remaining -= 16;
+    if (rank != rank_ || sd != style_dim_ || gh <= 0)
         throw std::runtime_error("DecoderLora::load: architecture mismatch");
     scale_ = scale;
-    gate_.W1 = read_tensor(f, dev_);
-    gate_.W2 = read_tensor(f, dev_);
+    gate_.W1 = read_tensor(f, dev_, remaining);
+    gate_.W2 = read_tensor(f, dev_, remaining);
     auto read_ad = [&](DecoderLoraAdapter& ad) {
         std::int32_t C = 0;
-        std::fread(&C, sizeof(C), 1, f);
-        ad.A = read_tensor(f, dev_);
-        ad.B = read_tensor(f, dev_);
+        if (remaining < sizeof(C) || std::fread(&C, sizeof(C), 1, f) != 1 || C < 0)
+            throw std::runtime_error("DecoderLora::load: truncated adapter header");
+        remaining -= sizeof(C);
+        ad.A = read_tensor(f, dev_, remaining);
+        ad.B = read_tensor(f, dev_, remaining);
     };
     for (auto& pr : bb_) { read_ad(pr[0]); read_ad(pr[1]); }
     for (auto& a : noise_) for (auto& ad : a) read_ad(ad);
     for (auto& a : res_)   for (auto& ad : a) read_ad(ad);
-    std::fclose(f);
 }
 
 }  // namespace brosoundml

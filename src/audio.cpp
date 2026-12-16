@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 
 namespace brosoundml {
@@ -156,6 +157,11 @@ AudioBuffer read_wav(const std::string& path) {
         throw std::runtime_error(
             "brosoundml: read_wav: only 16-bit PCM WAV is supported ('" + path + "')");
     }
+    constexpr uint32_t kMaxSampleRate = 1000000u;
+    if (rate == 0 || rate > kMaxSampleRate) {
+        throw std::runtime_error(
+            "brosoundml: read_wav: invalid sample rate in '" + path + "'");
+    }
 
     const size_t total = data_bytes / sizeof(int16_t);
     const size_t frames = total / channels;
@@ -176,17 +182,18 @@ AudioBuffer read_wav(const std::string& path) {
 }
 
 AudioBuffer resample(const AudioBuffer& in, int rate) {
-    if (rate <= 0 || in.sample_rate <= 0)
-        throw std::runtime_error("brosoundml: resample: rates must be positive");
+    constexpr int kMaxSampleRate = 1000000;
+    if (rate <= 0 || in.sample_rate <= 0 || rate > kMaxSampleRate || in.sample_rate > kMaxSampleRate)
+        throw std::runtime_error("brosoundml: resample: sample rates must be in (0, 1000000]");
     if (rate == in.sample_rate || in.samples.empty()) {
         AudioBuffer same = in;
         same.sample_rate = rate;
         return same;
     }
-    long long a = in.sample_rate, b = rate;
-    while (b) { const long long t = a % b; a = b; b = t; }
-    const long long orig = in.sample_rate / a;
-    const long long next = rate / a;
+    std::int64_t a = in.sample_rate, b = rate;
+    while (b) { const std::int64_t t = a % b; a = b; b = t; }
+    const std::int64_t orig = in.sample_rate / a;
+    const std::int64_t next = rate / a;
 
     constexpr double kPi = 3.14159265358979323846;
     constexpr double kZeroCrossings = 6.0;
@@ -195,36 +202,46 @@ AudioBuffer resample(const AudioBuffer& in, int rate) {
     const double cutoff = 0.5 * std::min(1.0, ratio) * kRolloff;
     const double span   = kZeroCrossings / (2.0 * cutoff);
 
-    const long long n = static_cast<long long>(in.samples.size());
-    const long long n_out = (n * next + orig - 1) / orig;
+    if (in.samples.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
+        throw std::runtime_error("brosoundml: resample: input length overflow");
+    }
+    const std::int64_t n = static_cast<std::int64_t>(in.samples.size());
+    if (n > (std::numeric_limits<std::int64_t>::max() - (orig - 1)) / next) {
+        throw std::runtime_error("brosoundml: resample: output length overflow");
+    }
+    const std::int64_t n_out = (n * next + orig - 1) / orig;
+    constexpr std::int64_t kMaxResampleSamples = 256LL * 1024 * 1024;
+    if (n_out < 0 || n_out > kMaxResampleSamples) {
+        throw std::runtime_error("brosoundml: resample: output length exceeds limit");
+    }
     const float* x = in.samples.data();
 
     AudioBuffer out;
     out.sample_rate = rate;
-    out.samples.resize(static_cast<std::size_t>(n_out));
+    const std::size_t n_out_sz = static_cast<std::size_t>(n_out);
+    out.samples.resize(n_out_sz);
     float* dst = out.samples.data();
-    const int n_out_i = static_cast<int>(n_out);
-    constexpr int kChunk = 1024;
-    const std::size_t n_chunks = static_cast<std::size_t>((n_out_i + kChunk - 1) / kChunk);
+    constexpr std::size_t kChunk = 1024;
+    const std::size_t n_chunks = (n_out_sz + kChunk - 1) / kChunk;
     brotensor::detail::cpu::parallel_for(n_chunks, [&](std::size_t ci) {
-        const int j0 = static_cast<int>(ci) * kChunk;
-        const int j1 = std::min(n_out_i, j0 + kChunk);
-        for (int j = j0; j < j1; ++j) {
-            const long long num = static_cast<long long>(j) * orig;
-            const long long base = num / next;
+        const std::size_t j0 = ci * kChunk;
+        const std::size_t j1 = std::min(n_out_sz, j0 + kChunk);
+        for (std::size_t j = j0; j < j1; ++j) {
+            const std::int64_t num = static_cast<std::int64_t>(j) * orig;
+            const std::int64_t base = num / next;
             const double t = static_cast<double>(base) +
                              static_cast<double>(num - base * next) / static_cast<double>(next);
-            const long long lo = std::max<long long>(0, static_cast<long long>(std::ceil(t - span)));
-            const long long hi = std::min<long long>(n - 1, static_cast<long long>(std::floor(t + span)));
+            const std::int64_t lo = std::max<std::int64_t>(0, static_cast<std::int64_t>(std::ceil(t - span)));
+            const std::int64_t hi = std::min<std::int64_t>(n - 1, static_cast<std::int64_t>(std::floor(t + span)));
             double acc = 0.0;
-            for (long long k = lo; k <= hi; ++k) {
+            for (std::int64_t k = lo; k <= hi; ++k) {
                 const double u = static_cast<double>(k) - t;
                 const double arg = 2.0 * cutoff * u;
                 const double sinc = (arg == 0.0) ? 1.0 : std::sin(kPi * arg) / (kPi * arg);
                 const double w = std::cos(kPi * u / (2.0 * span));
                 acc += static_cast<double>(x[k]) * 2.0 * cutoff * sinc * w * w;
             }
-            dst[static_cast<std::size_t>(j)] = static_cast<float>(acc);
+            dst[j] = static_cast<float>(acc);
         }
     });
     return out;

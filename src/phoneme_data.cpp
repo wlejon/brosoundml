@@ -8,6 +8,9 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#if !defined(_WIN32)
+#include <sys/types.h>
+#endif
 
 namespace brosoundml {
 
@@ -286,25 +289,60 @@ void write_classmap(std::FILE* f, const PhonemeClassMap& cm) {
 
 PhonemeClassMap read_classmap(std::FILE* f) {
     if (!f) fail("read_classmap", "null file");
+    auto remaining_bytes = [&]() -> std::uint64_t {
+#if defined(_WIN32)
+        const std::int64_t cur = _ftelli64(f);
+        if (cur < 0 || _fseeki64(f, 0, SEEK_END) != 0) return 0;
+        const std::int64_t end = _ftelli64(f);
+        _fseeki64(f, cur, SEEK_SET);
+#else
+        const off_t cur = ftello(f);
+        if (cur < 0 || fseeko(f, 0, SEEK_END) != 0) return 0;
+        const off_t end = ftello(f);
+        fseeko(f, cur, SEEK_SET);
+#endif
+        return (end > cur) ? static_cast<std::uint64_t>(end - cur) : 0u;
+    };
+    std::uint64_t rem = remaining_bytes();
+    if (rem < 4) fail("read_classmap", "unexpected EOF (num_classes)");
     PhonemeClassMap cm;
     const std::uint32_t k = r_u32(f, "read_classmap");
+    rem -= 4;
+    constexpr std::uint32_t kMaxClasses = 65536u;
+    if (k > kMaxClasses || static_cast<std::uint64_t>(k) * 8u > rem) {
+        fail("read_classmap", "class count exceeds file size or limit");
+    }
     cm.num_classes = static_cast<int>(k);
     cm.class_names.resize(k);
     cm.class_to_ids.resize(k);
     for (std::uint32_t c = 0; c < k; ++c) {
+        if (rem < 4) fail("read_classmap", "unexpected EOF (name_len)");
         const std::uint32_t name_len = r_u32(f, "read_classmap");
+        rem -= 4;
+        if (name_len > rem) fail("read_classmap", "class name extends past EOF");
+        rem -= name_len;
         std::string name(name_len, '\0');
         if (name_len &&
             std::fread(name.data(), 1, name_len, f) != name_len)
             fail("read_classmap", "unexpected EOF (name)");
         cm.class_names[c] = std::move(name);
+        if (rem < 4) fail("read_classmap", "unexpected EOF (id_count)");
         const std::uint32_t id_count = r_u32(f, "read_classmap");
+        rem -= 4;
+        const std::uint64_t ids_bytes = static_cast<std::uint64_t>(id_count) * 4u;
+        if (ids_bytes > rem) fail("read_classmap", "class id list extends past EOF");
+        rem -= ids_bytes;
         std::vector<int> ids(id_count);
         for (std::uint32_t i = 0; i < id_count; ++i)
             ids[i] = r_i32(f, "read_classmap");
         cm.class_to_ids[c] = std::move(ids);
     }
+    if (rem < 4) fail("read_classmap", "unexpected EOF (transparent_ids)");
     const std::uint32_t t_count = r_u32(f, "read_classmap");
+    rem -= 4;
+    if (static_cast<std::uint64_t>(t_count) * 4u > rem) {
+        fail("read_classmap", "transparent_ids extends past EOF");
+    }
     cm.transparent_ids.resize(t_count);
     for (std::uint32_t i = 0; i < t_count; ++i)
         cm.transparent_ids[i] = r_i32(f, "read_classmap");
