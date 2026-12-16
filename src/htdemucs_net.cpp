@@ -33,7 +33,15 @@ public:
         return reinterpret_cast<const float*>(v->data);
     }
     bt::Tensor mat(const std::string& name, int r, int c) const {
-        return bt::Tensor::from_host_on(dev_, raw(name, static_cast<long long>(r) * c), r, c);
+        const sf::TensorView* v = f_.find(name);
+        if (!v) fail("missing tensor '" + name + "'");
+        if (v->dtype != sf::Dtype::F32) fail("tensor '" + name + "' is not F32");
+        const long long numel = static_cast<long long>(r) * c;
+        if (v->numel() != numel)
+            fail("tensor '" + name + "' has " + std::to_string(v->numel()) + " elements, expected " +
+                 std::to_string(numel));
+        return bt::Tensor::from_raw_bytes_on(dev_, v->data, r, c, bt::Dtype::FP32,
+                                             static_cast<std::size_t>(numel) * sizeof(float));
     }
     bt::Tensor vec(const std::string& name, int n) const { return mat(name, n, 1); }
     bt::Tensor upload(const std::vector<float>& v, int r, int c) const {

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 
 namespace brosoundml {
 
@@ -75,13 +76,15 @@ void SensorHub::process_frame(const float* window, const float* mel_frame) {
     double energy = 0.0;
     float  peak   = 0.0f;
     for (int i = 0; i < win; ++i) {
-        const float v = window[i];
+        const float v = std::isfinite(window[i]) ? window[i] : 0.0f;
         energy += static_cast<double>(v) * static_cast<double>(v);
         const float a = std::abs(v);
         if (a > peak) peak = a;
     }
-    const float rms = static_cast<float>(std::sqrt(energy / win));
-    const float db  = rms > 1e-6f
+    const float rms = (std::isfinite(energy) && energy > 0.0)
+        ? static_cast<float>(std::sqrt(energy / win))
+        : 0.0f;
+    const float db  = (std::isfinite(rms) && rms > 1e-6f)
         ? std::max(kDbFloor, 20.0f * std::log10(rms))
         : kDbFloor;
     cur_.rms  = rms;
@@ -119,11 +122,15 @@ void SensorHub::process_frame(const float* window, const float* mel_frame) {
     float flux = 0.0f;
     if (have_prev_) {
         for (int m = 0; m < M; ++m) {
-            flux += std::max(0.0f, mel_frame[m] - prev_frame_[static_cast<std::size_t>(m)]);
+            const float cur_m = std::isfinite(mel_frame[m]) ? mel_frame[m] : 0.0f;
+            flux += std::max(0.0f, cur_m - prev_frame_[static_cast<std::size_t>(m)]);
         }
         flux /= static_cast<float>(M);
     }
-    std::copy(mel_frame, mel_frame + M, prev_frame_.begin());
+    for (int m = 0; m < M; ++m) {
+        prev_frame_[static_cast<std::size_t>(m)] =
+            std::isfinite(mel_frame[m]) ? mel_frame[m] : 0.0f;
+    }
     have_prev_ = true;
     cur_.flux  = flux;
     bool onset = false;
@@ -157,21 +164,25 @@ void SensorHub::process_frame(const float* window, const float* mel_frame) {
     // Periodicity, not spectral peakiness: PCEN flattens static spectral
     // shape by design, and a raw-window autocorrelation peak catches harmonic
     // sounds (hums) that a single-bin peak measure would miss anyway.
-    const int rate    = cfg_.mel.sample_rate;
+    const int rate = cfg_.mel.sample_rate;
+    const float fmax = (std::isfinite(cfg_.tonal_fmax_hz) && cfg_.tonal_fmax_hz > 0.0f)
+        ? cfg_.tonal_fmax_hz : 4000.0f;
+    const float fmin = (std::isfinite(cfg_.tonal_fmin_hz) && cfg_.tonal_fmin_hz > 0.0f)
+        ? cfg_.tonal_fmin_hz : 80.0f;
     const int lag_min = std::max(2,
-        static_cast<int>(static_cast<float>(rate) / cfg_.tonal_fmax_hz));
+        static_cast<int>(std::min<double>(win, static_cast<double>(rate) / fmax)));
     const int lag_max = std::min(win - 64,
-        static_cast<int>(static_cast<float>(rate) / cfg_.tonal_fmin_hz));
+        static_cast<int>(std::min<double>(win, static_cast<double>(rate) / fmin)));
     float periodicity = 0.0f;
     float dominant_hz = 0.0f;
-    if (lag_max > lag_min && energy > 1e-9) {
+    if (lag_max > lag_min && std::isfinite(energy) && energy > 1e-9) {
         nac_.assign(static_cast<std::size_t>(lag_max + 1), 0.0f);
         for (int lag = lag_min; lag <= lag_max; ++lag) {
             const int n = win - lag;
             double num = 0.0, e0 = 0.0, e1 = 0.0;
             for (int i = 0; i < n; ++i) {
-                const double a = window[i];
-                const double b = window[i + lag];
+                const double a = std::isfinite(window[i]) ? window[i] : 0.0;
+                const double b = std::isfinite(window[i + lag]) ? window[i + lag] : 0.0;
                 num += a * b;
                 e0  += a * a;
                 e1  += b * b;
@@ -240,19 +251,34 @@ void SensorHub::process_frame(const float* window, const float* mel_frame) {
 }
 
 void SensorHub::publish() {
+    static_assert(std::is_trivially_copyable_v<SensorSnapshot>);
+    std::array<std::uint64_t, kPubWords> raw{};
+    std::memcpy(raw.data(), &cur_, sizeof(SensorSnapshot));
     const std::uint32_t s = seq_.load(std::memory_order_relaxed);
-    seq_.store(s + 1, std::memory_order_release);   // odd: write in flight
-    pub_ = cur_;
+    seq_.store(s + 1, std::memory_order_relaxed);   // odd: write in flight
+    std::atomic_thread_fence(std::memory_order_release);
+    for (std::size_t i = 0; i < kPubWords; ++i) {
+        pub_words_[i].store(raw[i], std::memory_order_relaxed);
+    }
     seq_.store(s + 2, std::memory_order_release);   // even: stable
 }
 
 SensorSnapshot SensorHub::snapshot() const {
+    static_assert(std::is_trivially_copyable_v<SensorSnapshot>);
+    std::array<std::uint64_t, kPubWords> raw{};
     for (;;) {
         const std::uint32_t s1 = seq_.load(std::memory_order_acquire);
         if (s1 & 1u) continue;
-        SensorSnapshot out = pub_;
-        const std::uint32_t s2 = seq_.load(std::memory_order_acquire);
-        if (s1 == s2) return out;
+        for (std::size_t i = 0; i < kPubWords; ++i) {
+            raw[i] = pub_words_[i].load(std::memory_order_relaxed);
+        }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const std::uint32_t s2 = seq_.load(std::memory_order_relaxed);
+        if (s1 == s2) {
+            SensorSnapshot out;
+            std::memcpy(&out, raw.data(), sizeof(SensorSnapshot));
+            return out;
+        }
     }
 }
 

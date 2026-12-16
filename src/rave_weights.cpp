@@ -253,6 +253,8 @@ void Rave::Impl::load_flat(const sf::File& f, const j::Value& root) {
         // Decode scatter = argsort(kld_idxs): kld_perm[j] is the source channel in
         // the prior-ordered latent for output channel j.
         const int full = cfg.full_latent_size;
+        if (full <= 0 || static_cast<int>(kld_idxs.size()) < full)
+            fail("config: kld_idxs shorter than full_latent_size");
         kld_perm.assign(full, 0);
         for (int i = 0; i < full; ++i) kld_perm[i] = i;
         std::sort(kld_perm.begin(), kld_perm.end(),

@@ -180,10 +180,15 @@ std::vector<float> distribution(const float* logits, int n, Phase ph, const Yue2
         else if (sc[i] != kNegInf) kept.push_back(i);
     }
     if (s.top_p < 1.0f && !kept.empty()) {
-        // Sort the survivors descending (stable on index), softmax, drop those
+        // Sort the survivors descending (stable on index, NaN-safe), softmax, drop those
         // whose preceding cumulative probability exceeds top_p — in the scores
         // dtype (FP32, or BF16 on the legacy path), as the reference computes it.
-        std::stable_sort(kept.begin(), kept.end(), [&](int a, int b) { return sc[a] > sc[b]; });
+        std::stable_sort(kept.begin(), kept.end(), [&](int a, int b) {
+            const float va = sc[a], vb = sc[b];
+            const bool na = std::isnan(va), nb = std::isnan(vb);
+            if (na != nb) return !na;
+            return va > vb;
+        });
         const float mx = sc[kept[0]];
         std::vector<float> p(kept.size());
         float z = 0;

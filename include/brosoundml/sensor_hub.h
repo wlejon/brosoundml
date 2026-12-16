@@ -2,8 +2,10 @@
 
 #include "brosoundml/mel.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 namespace brosoundml {
@@ -180,11 +182,13 @@ private:
     int    vad_hang_left_ = 0;
     int    onset_cooldown_ = 0;
 
-    // The published snapshot. `cur_` is the producer's working copy; `pub_`
-    // is the seqlock-guarded copy readers snapshot. Fixed-size POD, so the
-    // guarded write never allocates.
+    // The published snapshot. `cur_` is the producer's working copy; `pub_words_`
+    // is the seqlock-guarded atomic-word copy readers snapshot (C++20 / TSan
+    // data-race-free while remaining 100% lock-free).
     SensorSnapshot cur_;
-    SensorSnapshot pub_;
+    static constexpr std::size_t kPubWords =
+        (sizeof(SensorSnapshot) + sizeof(std::uint64_t) - 1) / sizeof(std::uint64_t);
+    std::array<std::atomic<std::uint64_t>, kPubWords> pub_words_{};
     mutable std::atomic<std::uint32_t> seq_{0};  // even = stable, odd = writing
 };
 

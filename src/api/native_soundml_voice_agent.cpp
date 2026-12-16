@@ -516,32 +516,30 @@ void attachPhonemizer(HostVoiceAgent* h, Value fn) {
 
 Value createVoiceAgentInstance(std::span<const Value> a) {
     VoiceAgentConfig cfg;
-    // `opts` names the rooted argument slot (updated in place by the GC), so
-    // it stays valid across the allocating reads below.
-    if (!a.empty() && ev::isObject(a[0])) {
-        const Value& opts = a[0];
-        getIntOpt(opts, "sampleRate", cfg.sample_rate);
-        getIntOpt(opts, "sample_rate", cfg.sample_rate);
-        getIntOpt(opts, "ttsSampleRate", cfg.tts_sample_rate);
-        getIntOpt(opts, "tts_sample_rate", cfg.tts_sample_rate);
-        getFloatOpt(opts, "vadThreshold", cfg.vad_threshold);
-        getFloatOpt(opts, "vad_threshold", cfg.vad_threshold);
-        getFloatOpt(opts, "vadEnergyThreshold", cfg.vad_energy_threshold);
-        getFloatOpt(opts, "vad_energy_threshold", cfg.vad_energy_threshold);
-        getIntOpt(opts, "minSpeechFrames", cfg.min_speech_frames);
-        getIntOpt(opts, "min_speech_frames", cfg.min_speech_frames);
-        getIntOpt(opts, "silenceHangoverFrames", cfg.silence_hangover_frames);
-        getIntOpt(opts, "silence_hangover_frames", cfg.silence_hangover_frames);
-        getIntOpt(opts, "maxUtteranceFrames", cfg.max_utterance_frames);
-        getIntOpt(opts, "max_utterance_frames", cfg.max_utterance_frames);
-        getBoolOpt(opts, "enableBargeIn", cfg.enable_barge_in);
-        getBoolOpt(opts, "enable_barge_in", cfg.enable_barge_in);
-        getIntOpt(opts, "hopLength", cfg.hop_length);
-        getIntOpt(opts, "hop_length", cfg.hop_length);
-        getIntOpt(opts, "winLength", cfg.win_length);
-        getIntOpt(opts, "win_length", cfg.win_length);
-        getIntOpt(opts, "nMels", cfg.n_mels);
-        getIntOpt(opts, "n_mels", cfg.n_mels);
+    ev::Persistent optsP(!a.empty() && ev::isObject(a[0]) ? a[0] : ev::undefined());
+    if (ev::isObject(optsP.get())) {
+        getIntOpt(optsP.get(), "sampleRate", cfg.sample_rate);
+        getIntOpt(optsP.get(), "sample_rate", cfg.sample_rate);
+        getIntOpt(optsP.get(), "ttsSampleRate", cfg.tts_sample_rate);
+        getIntOpt(optsP.get(), "tts_sample_rate", cfg.tts_sample_rate);
+        getFloatOpt(optsP.get(), "vadThreshold", cfg.vad_threshold);
+        getFloatOpt(optsP.get(), "vad_threshold", cfg.vad_threshold);
+        getFloatOpt(optsP.get(), "vadEnergyThreshold", cfg.vad_energy_threshold);
+        getFloatOpt(optsP.get(), "vad_energy_threshold", cfg.vad_energy_threshold);
+        getIntOpt(optsP.get(), "minSpeechFrames", cfg.min_speech_frames);
+        getIntOpt(optsP.get(), "min_speech_frames", cfg.min_speech_frames);
+        getIntOpt(optsP.get(), "silenceHangoverFrames", cfg.silence_hangover_frames);
+        getIntOpt(optsP.get(), "silence_hangover_frames", cfg.silence_hangover_frames);
+        getIntOpt(optsP.get(), "maxUtteranceFrames", cfg.max_utterance_frames);
+        getIntOpt(optsP.get(), "max_utterance_frames", cfg.max_utterance_frames);
+        getBoolOpt(optsP.get(), "enableBargeIn", cfg.enable_barge_in);
+        getBoolOpt(optsP.get(), "enable_barge_in", cfg.enable_barge_in);
+        getIntOpt(optsP.get(), "hopLength", cfg.hop_length);
+        getIntOpt(optsP.get(), "hop_length", cfg.hop_length);
+        getIntOpt(optsP.get(), "winLength", cfg.win_length);
+        getIntOpt(optsP.get(), "win_length", cfg.win_length);
+        getIntOpt(optsP.get(), "nMels", cfg.n_mels);
+        getIntOpt(optsP.get(), "n_mels", cfg.n_mels);
     }
 
     auto host = std::make_unique<HostVoiceAgent>();
@@ -552,21 +550,20 @@ Value createVoiceAgentInstance(std::span<const Value> a) {
     HostVoiceAgent* rawHost = host.get();
     wireAgentCallbacks(rawHost);
 
-    if (!a.empty() && ev::isObject(a[0])) {
-        const Value& opts = a[0];
-        if (hasProperty(opts, "onStateChanged")) rawHost->onStateChangedCb = getFunctionOpt(opts, "onStateChanged");
-        if (hasProperty(opts, "onSpeechStart")) rawHost->onSpeechStartCb = getFunctionOpt(opts, "onSpeechStart");
-        if (hasProperty(opts, "onSpeechEnd")) rawHost->onSpeechEndCb = getFunctionOpt(opts, "onSpeechEnd");
-        if (hasProperty(opts, "onTranscript")) rawHost->onTranscriptCb = getFunctionOpt(opts, "onTranscript");
-        if (hasProperty(opts, "onResponseText")) rawHost->onResponseTextCb = getFunctionOpt(opts, "onResponseText");
-        if (hasProperty(opts, "onAudioOutput")) rawHost->onAudioOutputCb = getFunctionOpt(opts, "onAudioOutput");
-        if (hasProperty(opts, "onBargeIn")) rawHost->onBargeInCb = getFunctionOpt(opts, "onBargeIn");
-        if (hasProperty(opts, "sttHandler")) attachSttHandler(rawHost, ev::getProperty(opts, "sttHandler"));
-        if (hasProperty(opts, "textHandler")) attachTextHandler(rawHost, ev::getProperty(opts, "textHandler"));
-        if (hasProperty(opts, "ttsHandler")) attachTtsHandler(rawHost, ev::getProperty(opts, "ttsHandler"));
-        if (hasProperty(opts, "tokenizer")) attachTokenizer(rawHost, ev::getProperty(opts, "tokenizer"));
-        if (hasProperty(opts, "sttTokenizer")) attachTokenizer(rawHost, ev::getProperty(opts, "sttTokenizer"));
-        if (hasProperty(opts, "phonemizer")) attachPhonemizer(rawHost, ev::getProperty(opts, "phonemizer"));
+    if (ev::isObject(optsP.get())) {
+        if (hasProperty(optsP.get(), "onStateChanged")) rawHost->onStateChangedCb = getFunctionOpt(optsP.get(), "onStateChanged");
+        if (hasProperty(optsP.get(), "onSpeechStart")) rawHost->onSpeechStartCb = getFunctionOpt(optsP.get(), "onSpeechStart");
+        if (hasProperty(optsP.get(), "onSpeechEnd")) rawHost->onSpeechEndCb = getFunctionOpt(optsP.get(), "onSpeechEnd");
+        if (hasProperty(optsP.get(), "onTranscript")) rawHost->onTranscriptCb = getFunctionOpt(optsP.get(), "onTranscript");
+        if (hasProperty(optsP.get(), "onResponseText")) rawHost->onResponseTextCb = getFunctionOpt(optsP.get(), "onResponseText");
+        if (hasProperty(optsP.get(), "onAudioOutput")) rawHost->onAudioOutputCb = getFunctionOpt(optsP.get(), "onAudioOutput");
+        if (hasProperty(optsP.get(), "onBargeIn")) rawHost->onBargeInCb = getFunctionOpt(optsP.get(), "onBargeIn");
+        if (hasProperty(optsP.get(), "sttHandler")) attachSttHandler(rawHost, ev::getProperty(optsP.get(), "sttHandler"));
+        if (hasProperty(optsP.get(), "textHandler")) attachTextHandler(rawHost, ev::getProperty(optsP.get(), "textHandler"));
+        if (hasProperty(optsP.get(), "ttsHandler")) attachTtsHandler(rawHost, ev::getProperty(optsP.get(), "ttsHandler"));
+        if (hasProperty(optsP.get(), "tokenizer")) attachTokenizer(rawHost, ev::getProperty(optsP.get(), "tokenizer"));
+        if (hasProperty(optsP.get(), "sttTokenizer")) attachTokenizer(rawHost, ev::getProperty(optsP.get(), "sttTokenizer"));
+        if (hasProperty(optsP.get(), "phonemizer")) attachPhonemizer(rawHost, ev::getProperty(optsP.get(), "phonemizer"));
     }
 
     return g_voiceAgentClass.createInstance(std::move(host));
@@ -930,18 +927,18 @@ Value ctorBcResnet(Value, std::span<const Value> a) {
             }
             net = std::make_shared<const BcResnet2d>(BcResnet2d::load(path, dev));
         } else if (isObjectArg(a, 0)) {
-            const Value& opts = a[0];  // the rooted argument slot
+            ev::Persistent opts(a[0]);
             brotensor::Device dev = autoDevice();
             std::string err;
-            if (!parseDeviceOpt(opts, dev, err)) return ev::throwTypeError("BcResnet2d: " + err);
-            if (hasProperty(opts, "weights")) {
-                std::string path = resolvePath(getPropertyString(opts, "weights"));
+            if (!parseDeviceOpt(opts.get(), dev, err)) return ev::throwTypeError("BcResnet2d: " + err);
+            if (hasProperty(opts.get(), "weights")) {
+                std::string path = resolvePath(getPropertyString(opts.get(), "weights"));
                 if (PathRefusal r = checkReadAccess({path})) return throwRefusal(r);
-                net =std::make_shared<const BcResnet2d>(BcResnet2d::load(path, dev));
+                net = std::make_shared<const BcResnet2d>(BcResnet2d::load(path, dev));
             } else {
                 BcResnet2dConfig cfg;
-                getIntOpt(opts, "nMels", cfg.n_mels);
-                getIntOpt(opts, "n_mels", cfg.n_mels);
+                getIntOpt(opts.get(), "nMels", cfg.n_mels);
+                getIntOpt(opts.get(), "n_mels", cfg.n_mels);
                 net = std::make_shared<const BcResnet2d>(BcResnet2d::make(cfg, dev));
             }
         } else {

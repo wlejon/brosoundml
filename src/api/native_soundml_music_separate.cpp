@@ -277,20 +277,22 @@ void installSeparatorClass() {
 Value musicWriteWav(Value, std::span<const Value> a) {
     if (!isStringArg(a, 0) || !hasArg(a, 1))
         return ev::throwTypeError("writeWav(path, audio, opts?): path and audio required");
+    ev::Persistent audioP(a[1]);
+    ev::Persistent optsP(isObjectArg(a, 2) ? a[2] : ev::undefined());
     const std::string path = strAt(a, 0);
     if (PathRefusal r = checkWriteAccess(path)) return throwRefusal(r);
     int bits = 24;
     int rate = 48000;
-    if (isObjectArg(a, 2)) {
-        getIntOpt(a[2], "bits", bits);
-        getIntOpt(a[2], "sampleRate", rate);
+    if (ev::isObject(optsP.get())) {
+        getIntOpt(optsP.get(), "bits", bits);
+        getIntOpt(optsP.get(), "sampleRate", rate);
     }
     if (bits != 16 && bits != 24 && bits != 32)
         return ev::throwTypeError("writeWav: opts.bits must be 16, 24 or 32");
     brosoundml::StereoAudio audio;
     std::string err;
-    if (!readStereo(a[1], audio, err, rate)) return ev::throwTypeError("writeWav: " + err);
-    if (isObjectArg(a, 2) && hasProperty(a[2], "sampleRate")) audio.sample_rate = rate;
+    if (!readStereo(audioP.get(), audio, err, rate)) return ev::throwTypeError("writeWav: " + err);
+    if (ev::isObject(optsP.get()) && hasProperty(optsP.get(), "sampleRate")) audio.sample_rate = rate;
     {
         bool _caught = false;
         std::string _err;

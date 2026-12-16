@@ -10,6 +10,7 @@ function(brosoundml_add_test name)
 endfunction()
 
 brosoundml_add_test(brosoundml_test_smoke    test_smoke.cpp)
+brosoundml_add_test(brosoundml_test_adversarial test_adversarial.cpp)
 brosoundml_add_test(brosoundml_test_audio    test_audio.cpp)
 brosoundml_add_test(brosoundml_test_modules  test_modules.cpp)
 brosoundml_add_test(brosoundml_test_kokoro   test_kokoro.cpp)

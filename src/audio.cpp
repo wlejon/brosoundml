@@ -40,6 +40,7 @@ uint16_t get_u16(const uint8_t* p) {
 }
 
 int16_t to_pcm16(float s) {
+    if (!std::isfinite(s)) return 0;
     // Clamp to [-1, 1], then scale to the int16 range. 32767 (not 32768) keeps
     // +1.0 and -1.0 symmetric and inside range.
     s = std::min(1.0f, std::max(-1.0f, s));
@@ -55,25 +56,34 @@ double AudioBuffer::duration_seconds() const {
 
 float AudioBuffer::peak() const {
     float p = 0.0f;
-    for (float s : samples) p = std::max(p, std::fabs(s));
+    for (float s : samples) {
+        if (std::isfinite(s)) p = std::max(p, std::fabs(s));
+    }
     return p;
 }
 
 float AudioBuffer::rms() const {
     if (samples.empty()) return 0.0f;
     double acc = 0.0;
-    for (float s : samples) acc += static_cast<double>(s) * s;
+    for (float s : samples) {
+        if (std::isfinite(s)) acc += static_cast<double>(s) * s;
+    }
     return static_cast<float>(std::sqrt(acc / samples.size()));
 }
 
 void AudioBuffer::normalize(float target) {
     const float p = peak();
-    if (p <= 0.0f || target <= 0.0f) return;
+    if (!std::isfinite(target) || p <= 0.0f || target <= 0.0f) return;
     const float g = target / p;
-    for (float& s : samples) s *= g;
+    for (float& s : samples) {
+        s = std::isfinite(s) ? (s * g) : 0.0f;
+    }
 }
 
 void AudioBuffer::write_wav(const std::string& path) const {
+    if (samples.size() > (std::numeric_limits<uint32_t>::max() - 36u) / sizeof(int16_t)) {
+        throw std::runtime_error("brosoundml: write_wav: buffer too large for RIFF/WAV");
+    }
     std::ofstream f(u8path(path), std::ios::binary);
     if (!f) {
         throw std::runtime_error("brosoundml: write_wav: cannot open '" + path + "'");
@@ -121,7 +131,9 @@ AudioBuffer read_wav(const std::string& path) {
         throw std::runtime_error("brosoundml: read_wav: '" + path + "' is too small to be a WAV");
     }
     std::vector<uint8_t> buf(static_cast<size_t>(size));
-    f.read(reinterpret_cast<char*>(buf.data()), size);
+    if (!f.read(reinterpret_cast<char*>(buf.data()), size)) {
+        throw std::runtime_error("brosoundml: read_wav: read failed for '" + path + "'");
+    }
 
     if (std::memcmp(buf.data(), "RIFF", 4) != 0 ||
         std::memcmp(buf.data() + 8, "WAVE", 4) != 0) {
@@ -139,7 +151,7 @@ AudioBuffer read_wav(const std::string& path) {
         const uint8_t* id = buf.data() + off;
         const uint32_t csize = get_u32(buf.data() + off + 4);
         const size_t body = off + 8;
-        if (body + csize > buf.size()) break;
+        if (buf.size() - body < csize) break;
 
         if (std::memcmp(id, "fmt ", 4) == 0 && csize >= 16) {
             fmt      = get_u16(buf.data() + body + 0);
@@ -170,13 +182,13 @@ AudioBuffer read_wav(const std::string& path) {
     out.samples.resize(frames);
     for (size_t i = 0; i < frames; ++i) {
         // Downmix to mono by averaging channels.
-        int acc = 0;
+        int64_t acc = 0;
         for (uint16_t c = 0; c < channels; ++c) {
             const int16_t s =
                 static_cast<int16_t>(get_u16(data + (i * channels + c) * 2));
             acc += s;
         }
-        out.samples[i] = static_cast<float>(acc) / (channels * 32767.0f);
+        out.samples[i] = static_cast<float>(acc) / (static_cast<float>(channels) * 32767.0f);
     }
     return out;
 }

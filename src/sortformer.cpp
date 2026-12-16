@@ -406,8 +406,11 @@ void boost_topk(std::vector<float>& scores, int n, int spk, int n_boost,
         const int k = std::min(n_boost, n);
         std::partial_sort(idx.begin(), idx.begin() + k, idx.end(),
             [&](int a, int b) {
-                return scores[static_cast<std::size_t>(a) * spk + i] >
-                       scores[static_cast<std::size_t>(b) * spk + i];
+                const float va = scores[static_cast<std::size_t>(a) * spk + i];
+                const float vb = scores[static_cast<std::size_t>(b) * spk + i];
+                const bool na = std::isnan(va), nb = std::isnan(vb);
+                if (na != nb) return !na;
+                return va > vb;
             });
         for (int j = 0; j < k; ++j)
             scores[static_cast<std::size_t>(idx[static_cast<std::size_t>(j)]) * spk + i] += boost;
@@ -482,7 +485,11 @@ void compress_spkcache(const std::vector<float>& embs,
     }
     const int K = std::min(SC, static_cast<int>(cand.size()));
     std::partial_sort(cand.begin(), cand.begin() + K, cand.end(),
-        [](const Cand& a, const Cand& b) { return a.v > b.v; });
+        [](const Cand& a, const Cand& b) {
+            const bool na = std::isnan(a.v), nb = std::isnan(b.v);
+            if (na != nb) return !na;
+            return a.v > b.v;
+        });
 
     // Map to frame indices; -inf -> placeholder; sort to restore arrival order.
     std::vector<int> topk(static_cast<std::size_t>(K));

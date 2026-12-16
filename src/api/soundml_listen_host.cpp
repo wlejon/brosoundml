@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -160,13 +161,19 @@ struct Retention {
         if (cap == 0 || hop <= 0) return 0;
         if (startFrame < 0) startFrame = 0;
         if (endFrame < startFrame) return 0;
-        const std::int64_t a0 = startFrame * static_cast<std::int64_t>(hop);
-        const std::int64_t b0 = (endFrame + 1) * static_cast<std::int64_t>(hop);
+        const std::int64_t h = static_cast<std::int64_t>(hop);
+        if (startFrame > std::numeric_limits<std::int64_t>::max() / h) return 0;
+        const std::int64_t a0 = startFrame * h;
+        const std::int64_t maxEnd = (std::numeric_limits<std::int64_t>::max() / h) - 1;
+        const std::int64_t b0 = (endFrame >= maxEnd)
+            ? std::numeric_limits<std::int64_t>::max()
+            : (endFrame + 1) * h;
         const std::int64_t lo = std::max<std::int64_t>(0, written - static_cast<std::int64_t>(cap));
         const std::int64_t a = std::max(a0, lo);
         const std::int64_t b = std::min(b0, written);
         if (b <= a) return 0;
-        const std::size_t count = static_cast<std::size_t>(b - a);
+        const std::int64_t span = std::min<std::int64_t>(b - a, std::numeric_limits<int>::max());
+        const std::size_t count = static_cast<std::size_t>(span);
         out.resize(count);
         std::size_t pos = static_cast<std::size_t>(a % static_cast<std::int64_t>(cap));
         std::size_t rem = count, off = 0;
@@ -372,8 +379,8 @@ struct ListenStream {
     ListenWakeFn      onWake;
     ListenGesturesFn  onGestures;
 
-    Retention retention;
-    int       retentionSeconds = 0;
+    std::shared_ptr<Retention> retention = std::make_shared<Retention>();
+    int                        retentionSeconds = 0;
 
     brotensor::Device scopeDevice() const {
         return spotter ? spotterDevice : wakeDevice;
@@ -479,8 +486,8 @@ struct ListenStream {
         ring = std::move(newRing);
 
         if (retentionSeconds > 0) {
-            retention.configure(retentionSeconds, bus->sample_rate(),
-                                bus->config().hop_length);
+            retention->configure(retentionSeconds, bus->sample_rate(),
+                                 bus->config().hop_length);
         }
     }
 
@@ -500,7 +507,7 @@ struct ListenStream {
         ring.reset();
         bus.reset();
         // Stream gone: rewind retention so a fresh activation restarts at 0.
-        retention.restart();
+        retention->restart();
     }
 
     // Replace the inference pump with one for the CURRENT membership, or tear
@@ -516,7 +523,7 @@ struct ListenStream {
         const InferenceScheduler& sched = inferenceScheduler();
         if (!sched.addPump) return;   // no worker: inline feeds only
 
-        Retention* ret      = &retention;
+        auto        ret      = retention;
         auto        rg       = ring;
         auto        b        = bus;
         auto        h        = hub;
@@ -551,7 +558,7 @@ struct ListenStream {
     brosoundml::ListenFeedResult feedInline(const float* samples, int n) {
         brosoundml::ListenFeedResult r;
         if (!bus) return r;
-        retention.write(samples, n);
+        retention->write(samples, n);
         brotensor::DeviceScope scope(scopeDevice());
         r = bus->feed(samples, n, hub.get(), spotter.get(), wake.get(),
                       gesture.get());
@@ -565,16 +572,16 @@ struct ListenStream {
         retentionSeconds = seconds > 0 ? seconds : 0;
         if (!bus) return;                           // applied on the next activate
         if (retentionSeconds > 0) {
-            retention.configure(retentionSeconds, bus->sample_rate(),
-                                bus->config().hop_length);
+            retention->configure(retentionSeconds, bus->sample_rate(),
+                                 bus->config().hop_length);
         } else {
-            retention.disable();
+            retention->disable();
         }
     }
 
     int readAudio(std::int64_t startFrame, std::int64_t endFrame,
                   std::vector<float>& out) {
-        return retention.readFrames(startFrame, endFrame, out);
+        return retention->readFrames(startFrame, endFrame, out);
     }
 };
 
@@ -622,12 +629,16 @@ struct Manager {
 Manager g_mgr;
 
 // Streams closed because their grant was taken back, and why.
+std::mutex g_revokedMu;
 std::map<StreamId, std::string> g_revoked;
 
 void revokeStream(StreamId id, const std::string& refusal) {
     if (!g_mgr.find(id)) return;
     std::fprintf(stderr, "[WARN] [listen] stream %u closed: %s\n", static_cast<unsigned>(id), refusal.c_str());
-    g_revoked[id] = refusal;
+    {
+        std::lock_guard<std::mutex> lk(g_revokedMu);
+        g_revoked[id] = refusal;
+    }
     if (id == g_mgr.defaultMic) g_mgr.defaultMic = kInvalidStream;
     g_mgr.erase(id);
 }
@@ -635,6 +646,7 @@ void revokeStream(StreamId id, const std::string& refusal) {
 }  // namespace
 
 std::string listenHostRevoked(StreamId id) {
+    std::lock_guard<std::mutex> lk(g_revokedMu);
     auto it = g_revoked.find(id);
     return it == g_revoked.end() ? std::string() : it->second;
 }
@@ -791,7 +803,7 @@ void listenStreamSetRetention(StreamId id, int seconds) {
 
 std::int64_t listenStreamFrame(StreamId id) {
     ListenStream* s = g_mgr.find(id);
-    return s ? s->retention.streamFrame() : 0;
+    return s ? s->retention->streamFrame() : 0;
 }
 
 int listenStreamReadAudio(StreamId id, std::int64_t startFrame,
@@ -804,7 +816,7 @@ int listenStreamReadAudio(StreamId id, std::int64_t startFrame,
 ListenRetentionInfo listenStreamRetentionInfo(StreamId id) {
     ListenStream* s = g_mgr.find(id);
     if (!s) return ListenRetentionInfo{};
-    return s->retention.snapshotInfo();
+    return s->retention->snapshotInfo();
 }
 
 }  // namespace brosoundml::api

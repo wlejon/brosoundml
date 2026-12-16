@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -47,8 +48,10 @@ const sf::TensorView& need(const sf::File& f, const std::string& name) {
 std::vector<float> read_host(const sf::File& f, const std::string& name) {
     const sf::TensorView& v = need(f, name);
     if (v.dtype != sf::Dtype::F32) fail("tensor '" + name + "' is not F32");
-    const float* p = reinterpret_cast<const float*>(v.data);
-    return std::vector<float>(p, p + v.numel());
+    const std::size_t n = static_cast<std::size_t>(v.numel());
+    std::vector<float> out(n);
+    if (n > 0) std::memcpy(out.data(), v.data, n * sizeof(float));
+    return out;
 }
 
 // Upload a 2D-flattened weight to FP32 on `dev` (Supertonic weights are F32).

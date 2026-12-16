@@ -13,17 +13,24 @@ namespace brosoundml::api {
 
 namespace {
 
-struct AsyncJob {
+struct AsyncJobState {
     std::shared_ptr<HostAsyncHandle> handle;
     AsyncWorkFn work;
-    AsyncPollFn poll;
-    AsyncDoneFn done;
     std::atomic<bool> workDone{false};
     std::string error;       // written by the work thread before workDone
+};
+
+struct AsyncJob {
+    std::shared_ptr<AsyncJobState> state;
+    AsyncPollFn poll;
+    AsyncDoneFn done;
     std::thread worker;
 
     ~AsyncJob() {
-        if (worker.joinable()) worker.join();
+        if (worker.joinable()) {
+            if (worker.get_id() == std::this_thread::get_id()) worker.detach();
+            else worker.join();
+        }
     }
 };
 
@@ -48,10 +55,15 @@ std::shared_ptr<HostAsyncHandle>* handleOf(Value v) {
 // already been removed from the registry by the caller.
 void finishJob(const std::shared_ptr<AsyncJob>& job) {
     if (job->worker.joinable()) job->worker.join();
+    struct FinishGuard {
+        std::shared_ptr<HostAsyncHandle> h;
+        ~FinishGuard() {
+            if (h) h->finished.store(true, std::memory_order_release);
+        }
+    } guard{job->state->handle};
     if (job->poll) job->poll();
-    const bool cancelled = job->handle->cancelled.load(std::memory_order_acquire);
-    if (job->done) job->done(cancelled, job->error);
-    job->handle->finished.store(true, std::memory_order_release);
+    const bool cancelled = job->state->handle->cancelled.load(std::memory_order_acquire);
+    if (job->done) job->done(cancelled, job->state->error);
 }
 
 }  // namespace
@@ -90,9 +102,12 @@ void installAsyncHandleClass() {
 
 Value launchAsyncJob(AsyncWorkFn work, AsyncPollFn poll, AsyncDoneFn done) {
     if (!g_asyncHandleClass.installed()) installAsyncHandleClass();
+    auto state = std::make_shared<AsyncJobState>();
+    state->handle = std::make_shared<HostAsyncHandle>();
+    state->work = std::move(work);
+
     auto job = std::make_shared<AsyncJob>();
-    job->handle = std::make_shared<HostAsyncHandle>();
-    job->work = std::move(work);
+    job->state = state;
     job->poll = std::move(poll);
     job->done = std::move(done);
 
@@ -101,21 +116,21 @@ Value launchAsyncJob(AsyncWorkFn work, AsyncPollFn poll, AsyncDoneFn done) {
         registry().jobs.push_back(job);
     }
 
-    // The thread captures the job by shared_ptr: the registry may drop its
-    // reference (shutdown) while the work is still running.
-    job->worker = std::thread([job] {
+    // Capture only `state` (never `job`, which owns `std::thread`) so the
+    // worker can never destroy its own `std::thread` and self-join.
+    job->worker = std::thread([state] {
         try {
-            if (job->work) job->work(job->handle->cancelled);
+            if (state->work) state->work(state->handle->cancelled);
         } catch (const std::exception& e) {
-            job->error = e.what();
-            if (job->error.empty()) job->error = "operation failed";
+            state->error = e.what();
+            if (state->error.empty()) state->error = "operation failed";
         } catch (...) {
-            job->error = "operation failed (unknown exception)";
+            state->error = "operation failed (unknown exception)";
         }
-        job->workDone.store(true, std::memory_order_release);
+        state->workDone.store(true, std::memory_order_release);
     });
 
-    auto* payload = new std::shared_ptr<HostAsyncHandle>(job->handle);
+    auto* payload = new std::shared_ptr<HostAsyncHandle>(state->handle);
     return g_asyncHandleClass.make(payload, [](void* p) {
         delete static_cast<std::shared_ptr<HostAsyncHandle>*>(p);
     });
@@ -139,7 +154,7 @@ void tickAsyncJobs() {
     }
     for (auto& job : snapshot) {
         if (job->poll) job->poll();
-        if (!job->workDone.load(std::memory_order_acquire)) continue;
+        if (!job->state->workDone.load(std::memory_order_acquire)) continue;
         bool erased = false;
         {
             // Remove BEFORE done(): done() may launch a new job on this
@@ -170,7 +185,7 @@ void shutdownAsyncJobs() {
         std::lock_guard<std::mutex> lock(reg.m);
         all.swap(reg.jobs);
     }
-    for (auto& job : all) job->handle->cancelled.store(true, std::memory_order_release);
+    for (auto& job : all) job->state->handle->cancelled.store(true, std::memory_order_release);
     for (auto& job : all) finishJob(job);
 }
 

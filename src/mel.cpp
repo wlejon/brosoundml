@@ -251,7 +251,7 @@ void MelFrontend::compress_and_emit(const std::vector<float>& linear_mel_TM,
             for (int t = t0; t < t1; ++t) {
                 for (int m = 0; m < M; ++m) {
                     float v = linear_mel_TM[static_cast<std::size_t>(t) * M + m];
-                    if (v < kEps) v = kEps;
+                    if (!std::isfinite(v) || v < kEps) v = kEps;
                     out_host[static_cast<std::size_t>(m) * T + t] = std::log(v);
                 }
             }
@@ -266,11 +266,13 @@ void MelFrontend::compress_and_emit(const std::vector<float>& linear_mel_TM,
         if (static_cast<int>(pcen_m_.size()) != M) pcen_m_.assign(M, 0.0f);
         for (int t = 0; t < T; ++t) {
             for (int m = 0; m < M; ++m) {
-                const float E = linear_mel_TM[static_cast<std::size_t>(t) * M + m];
+                const float rawE = linear_mel_TM[static_cast<std::size_t>(t) * M + m];
+                const float E = (std::isfinite(rawE) && rawE > 0.0f) ? rawE : 0.0f;
                 float& Mst = pcen_m_[static_cast<std::size_t>(m)];
                 // Seed the smoother with the first frame's energy to avoid a
                 // startup transient (matches librosa's filter init).
                 Mst = pcen_init_ ? (1.0f - s) * Mst + s * E : E;
+                if (!std::isfinite(Mst) || Mst < 0.0f) Mst = 0.0f;
                 const float smooth = std::pow(eps + Mst, alpha);
                 const float v = std::pow(E / smooth + delta, r) - delta_r;
                 out_host[static_cast<std::size_t>(m) * T + t] = v;
