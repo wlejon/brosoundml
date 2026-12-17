@@ -662,7 +662,11 @@ Value yue2Stream(Value self, std::span<const Value> a) {
 
 bool readTagEmbeds(Value obj, std::vector<float>& out, std::string& err) {
     ev::Persistent v(ev::getProperty(obj, "tagEmbeds"));
-    if (ev::isUndefined(v.get()) || ev::isNull(v.get())) return true;
+    if (ev::isUndefined(v.get())) return true;  // left out: keeps what it was
+    if (ev::isNull(v.get())) {                   // null: back to the style text
+        out.clear();
+        return true;
+    }
     const std::vector<float> f = readFloat32Array(v.get());
     if (f.empty() || f.size() % brosoundml::Yue2::kHiddenDim != 0) {
         err = "tagEmbeds must be a Float32Array of K * 2048 floats (1 <= K <= 64)";
