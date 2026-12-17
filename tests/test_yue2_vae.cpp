@@ -128,10 +128,12 @@ static fs::path find_vae() {
     return {};
 }
 
-// Audio tolerances: the reference is cuDNN FP32 through ~40 conv layers; the
-// waveform peaks near 0.8.
+// Audio tolerances: the reference is cuDNN FP32 through ~40 conv layers, and
+// brotensor's CUDA convs stage their operands in FP16 on the tensor cores; the
+// waveform peaks near 0.8. The latents peak near 4.7: the waveform's
+// tolerances scaled by about that ratio.
 static constexpr double kWaveMax = 2e-3, kWaveMean = 1e-4;
-static constexpr double kLatMax = 2e-3, kLatMean = 2e-4;
+static constexpr double kLatMax = 1e-2, kLatMean = 5e-4;
 
 static void check_decode(const char* what, const StereoAudio& a, const Case& c, const std::vector<float>& ref) {
     CHECK(a.frames == c.N && a.channels == 2 && a.sample_rate == 48000, "decode: shape");

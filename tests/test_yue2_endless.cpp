@@ -5,7 +5,7 @@
 // stream's own behaviour:
 //   1. unpaced, 3 chunks of one style: Sampled / Built per chunk in order,
 //      250 tokens each, finite latents at the corpus loudness; the program
-//      audio contiguous from 0 and exactly vae.decode() of the latents;
+//      audio contiguous from 0 and vae.decode() of the latents (to rounding);
 //   2. unpaced, the same target with a change at 20 s (memory drop): chunks
 //      0-1 token for token the first run's, chunk 2 opened by 12 tokens
 //      (how "drop"), a Planned event for chunk 2 and a StyleChange there;
@@ -155,7 +155,9 @@ void unpaced(const brosoundml::Yue2& y, const brosoundml::Yue2Vae& vae) {
     for (std::size_t i = 0; i < std::min<std::size_t>(a.cap.L.size(), static_cast<std::size_t>(whole.frames)); ++i)
         md = std::max({md, std::fabs(double(a.cap.L[i]) - whole.channel(0)[i]), std::fabs(double(a.cap.R[i]) - whole.channel(1)[i])});
     std::printf("unpaced: program vs vae.decode max |d| %.3g; norms %.2f\n", md, norm_of(a.latents));
-    CHECK(md == 0, "the program is vae.decode() of the latents exactly (max |d| %.3g)", md);
+    // Tiles and a whole decode split their convs' sums differently (FP16-staged
+    // tensor-core convs, split by shape): the VAE test's stream-vs-full bound.
+    CHECK(md < 2e-3, "the program is vae.decode() of the latents (max |d| %.3g)", md);
     CHECK(!a.cap.of(Kind::Done).empty(), "a Done event");
 
     // The same, a drop to synth at 20 s.
