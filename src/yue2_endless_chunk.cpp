@@ -211,12 +211,21 @@ double Yue2Endless::Impl::sample_lead() const {
     return std::max(opt.ahead_seconds, need);
 }
 
+// The bridge's work in chunk costs: the fresh clip (a splice), the bridge
+// (a splice of bridge_candidates), its probe and the fresh clip's (renders),
+// and their beat decodes, scaled by how the bridges so far measured against it.
+// A slower device slows the chunks first, so the bridge is judged at today's speed.
+double Yue2Endless::Impl::bridge_cost() const {
+    const double model = est_splice * (1.0 + std::max(1, opt.bridge_candidates)) + 2.0 * est_render + 2.0 * est_decode;
+    return model * bridge_ratio;
+}
+
 bool Yue2Endless::Impl::bridge_fits(const Line& l) const {
     if (!opt.paced) return true;
     // The bridge's probe renders from the first unrendered chunk: there must
     // be time for it before that chunk plays.
     const double left = seconds_until(static_cast<std::int64_t>(l.rendered) * C * kR - kHalo * kR) - opt.emit_lead_seconds;
-    return left > est_bridge * 1.2;
+    return left > bridge_cost() * 1.2;
 }
 
 bool Yue2Endless::Impl::can_render(const Line& l) const {
@@ -313,13 +322,19 @@ bool Yue2Endless::Impl::sample(Line& l) {
     bool use = true;   // fold the path at k (false: a change deferred to the next chunk)
     if (needs_bridge(l, k, t)) {
         // No time for the bridge's work: the change waits for the next chunk.
+        // Put off once already, it is made plain here: a device too slow for
+        // any bridge would otherwise put it off for ever.
         if (bridge_fits(l)) return bridge(l, k, t);
-        if (!l.path.count(k + 1) && l.deferred != k + 1) {
-            planned(l, k + 1, t.tag);
-            l.deferred = k + 1;
+        if (l.deferred == k) {
+            l.deferred = -1;
+        } else {
+            if (!l.path.count(k + 1) && l.deferred != k + 1) {
+                planned(l, k + 1, t.tag);
+                l.deferred = k + 1;
+            }
+            t = l.chunk(k - 1).target;
+            use = false;
         }
-        t = l.chunk(k - 1).target;
-        use = false;
     }
     const Chunk* prev = k > 0 && l.has_chunk(k - 1) ? &l.chunk(k - 1) : nullptr;
     const bool change = prev && !t.same_music(prev->target);

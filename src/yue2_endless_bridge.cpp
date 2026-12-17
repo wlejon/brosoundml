@@ -43,6 +43,7 @@ double Yue2Endless::score_beat_frames(const std::string& abc) {
 
 bool Yue2Endless::Impl::bridge(Line& l, int k, const Yue2EndlessTarget& t) {
     const auto t0 = Clock::now();
+    const double predicted = bridge_cost() / bridge_ratio;
     const double P0 = score_beat_frames(t.score);
     const int span = static_cast<int>(std::ceil(P0 - 1e-9));   // one beat: 17 frames at 90 bpm
     const int NL = opt.nar_left, LA = opt.lookahead;
@@ -159,7 +160,7 @@ bool Yue2Endless::Impl::bridge(Line& l, int k, const Yue2EndlessTarget& t) {
     cf.target = t;
     cf.fresh = true;
     fold(l, k + 1);
-    est_bridge = 0.7 * est_bridge + 0.3 * since(t0);
+    if (predicted > 0) bridge_ratio = std::clamp(0.7 * bridge_ratio + 0.3 * since(t0) / predicted, 0.5, 3.0);
     add_chunk(l, std::move(cb));
     add_chunk(l, std::move(cf));
     {

@@ -130,7 +130,9 @@ struct Yue2Endless::Impl {
     bool preempt = false;
 
     // ── measured costs (seconds, running means) ──
-    double est_splice = 1.0, est_render = 2.0, est_decode = 0.15, est_bridge = 7.0;
+    double est_splice = 1.0, est_render = 2.0, est_decode = 0.15;
+    // A bridge's measured seconds over bridge_cost()'s prediction from the chunk costs.
+    double bridge_ratio = 1.0;
 
     Impl(const Yue2& m, const Yue2Vae& v, Yue2EndlessOptions o, AudioFn a, EventFn e);
 
@@ -156,6 +158,7 @@ struct Yue2Endless::Impl {
     Yue2Params params_for(const Yue2EndlessTarget& t, std::uint64_t seed, bool ar) const;
     void nar_steer(Yue2Params& p, const Yue2Knobs& k, int frames) const;
     bool needs_bridge(const Line& l, int k, const Yue2EndlessTarget& t) const;
+    double bridge_cost() const;              // a bridge's seconds, from the measured chunk costs
     bool bridge_fits(const Line& l) const;   // paced: a bridge sampled now is rendered before it plays
     double sample_lead() const;              // seconds ahead of a chunk's start its sampling begins
     void planned(const Line& l, int k, const std::string& tag);
