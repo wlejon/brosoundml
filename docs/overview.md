@@ -7,8 +7,8 @@ modules, dependencies, data/weight lookup, API conventions, CI, and versioning.
 
 Every model runs FP32 on CPU. Device-neutral models place weights on the chosen
 backend and dispatch the entire forward pass through `brotensor` device ops, so
-a CUDA build reproduces the CPU result — a bit-identical token stream for
-discrete-token models, and ~1e-5 for continuous codec/vocoder tails.
+a CUDA build reproduces the CPU result (a bit-identical token stream for
+discrete-token models, and ~1e-5 for continuous codec/vocoder tails).
 
 The same dispatch reaches `brotensor`'s Vulkan and Metal backends (loaders and
 tools accept `cuda|vulkan|metal`); the Device column in [README.md](../README.md)
@@ -21,7 +21,7 @@ documented in their public headers under `include/brosoundml/`:
 
 | Header | What |
 |---|---|
-| `yue2.h`, `yue2_vae.h`, `yue2_stream.h`, `yue2_endless.h` | YuE2-3B AR–NAR Mixture-of-Transformers song generation, 48 kHz stereo VAE decoder, streaming synthesis, and endless radio mode (`bro.music`) |
+| `yue2.h`, `yue2_vae.h`, `yue2_stream.h`, `yue2_endless.h` | YuE2-3B AR-NAR Mixture-of-Transformers song generation, 48 kHz stereo VAE decoder, streaming synthesis, and endless radio mode (`bro.music`) |
 | `beat.h` | Spectral- and energy-flux onset envelopes + comb beat-phase fitting (`bro.music.beat`) |
 | `htdemucs.h` | Demucs v4 `htdemucs_ft` music stem separation (drums / bass / other / vocals), one fine-tuned hybrid-transformer network per stem; `apply_model` segmenting + `torchaudio` resampling; ~100 dB SDR vs reference (CUDA) |
 | `supertonic.h` | Supertonic-3, a ~99M flow-matching multilingual TTS recomposed from its ONNX graphs as `brotensor` ops |
@@ -29,12 +29,12 @@ documented in their public headers under `include/brosoundml/`:
 | `cluster_diarizer.h` | Embedding + cosine-AHC diarization for similar voices and an unknown speaker count |
 | `word_align.h` | Word timings for a known text by forced alignment over Parakeet |
 | `listen_bus.h`, `sensor_hub.h`, `gesture_spotter.h` | The listening stack: one shared streaming front-end, model-free acoustic sensors (VAD, onset, tonality), and non-speech gesture matching |
-| `voice_agent.h` | Streaming duplex voice-agent harness coordinating the pieces above (`bro.voiceAgent`) |
+| `voice_agent.h` | Streaming duplex voice-agent harness coordinating the pieces above (`bro.soundml.VoiceAgent` / `bro.createVoiceAgent`) |
 | `decoder_lora.h` | Trainable LoRA over Kokoro's decoder style projections |
 
 ## Dependencies & Build Details
 
-`brosoundml` ships no GPU kernels of its own — all compute (and all GPU work)
+`brosoundml` ships no GPU kernels of its own. All compute (and all GPU work)
 runs inside `brotensor` (FFT/STFT, 1D/2D convolution, vocoder/codec
 activations, codec quantization, resampling, autoregressive sampling).
 
@@ -81,8 +81,8 @@ builds for static-CRT `/MT` parity) is pinned to a specific commit in
 
 ## Data and Weights
 
-`brosoundml` ships **code only** — no trained weights, packed data, or voice
-packs are checked into this repo. Built assets (POS tagger weights, packed
+`brosoundml` ships **code only** (no trained weights, packed data, or voice
+packs are checked into this repo). Built assets (POS tagger weights, packed
 English lexicon, Kokoro voice packs, wake-word and phoneme checkpoints) live in
 [`brosoundml-data`](https://huggingface.co/datasets/wlejon/brosoundml-data) and
 are fetched with `scripts/download-brosoundml-data.sh [--out-dir D] [--kokoro]`.
@@ -95,7 +95,7 @@ handed to it. `scripts/` holds upstream-checkpoint converters and downloaders
 
 ## API Conventions
 
-- **`AudioBuffer` is the waveform currency** — mono FP32 PCM nominally in
+- **`AudioBuffer` is the waveform currency:** mono FP32 PCM nominally in
   `[-1, 1]` carrying its `sample_rate`. Synthesis returns one; file I/O
   consumes one. Long-running loops poll a `CancelCheck` (see
   `include/brosoundml/audio.h`).
@@ -106,9 +106,10 @@ handed to it. `scripts/` holds upstream-checkpoint converters and downloaders
 
 ## CI & Versioning
 
-CI builds and tests a plain clone on Linux (GCC + Clang), Windows (MSVC), and
-macOS/arm64 against each sibling's `main` branch. CI has no GPU and runs the CPU
-backend only; CUDA, Vulkan, and Metal are verified on real hardware.
+CI (`pull_request` and `workflow_dispatch`) builds and tests a plain clone on
+Linux (GCC + Clang), Windows (MSVC), and macOS/arm64 against each sibling's
+`main` branch. CI has no GPU and runs the CPU backend only; CUDA, Vulkan, and
+Metal are verified on real hardware.
 
 Trained weights are not checked in, so model tests gate on checkpoints being
 present and skip real-weight paths when absent. A green CI run therefore
@@ -119,8 +120,9 @@ quality is checked on hardware holding the weights.
 Coverage of `src/` + `include/brosoundml/` lands in each run's job summary
 (`-DBROSOUNDML_COVERAGE=ON` locally; GCC/Clang only), understating model
 forward passes for the same reason. [CodeQL](../.github/workflows/codeql.yml)
-runs weekly and on every push targeting decoders and parsers (PCM buffers,
-safetensors checkpoints, and packed lexicon / voice-pack / tagger blobs).
+runs weekly, on pull requests, and on manual dispatch, targeting decoders and
+parsers (PCM buffers, safetensors checkpoints, and packed lexicon / voice-pack /
+tagger blobs).
 
 **Versioning:** Pre-1.0. Consumers vendor this repo via `add_subdirectory` and
 build from source, so a tag is a pin point rather than a compatibility promise.

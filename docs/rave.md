@@ -5,8 +5,8 @@ autoEncoder, ACIDS/IRCAM) is a small (<20M-param), faster-than-realtime neural
 audio autoencoder. A multiband (PQMF) variational convolutional encoder
 compresses a waveform to a low-rate latent `z` of shape `(n_latent × frames)`; a
 residual upsampling decoder synthesises the waveform back. The latent axes are
-PCA-sorted by variance — dim 0 tracks loudness, dim 1 pitch/centroid, the rest
-timbre — so editing the per-dimension time series (the lab's use case) morphs the
+PCA-sorted by variance (dim 0 tracks loudness, dim 1 pitch/centroid, the rest
+timbre), so editing the per-dimension time series (the lab's use case) morphs the
 audio in musically meaningful ways. brosoundml runs **inference** of an exported
 RAVE v2 model; the whole forward pass composes brotensor's existing op surface,
 so a CUDA / Metal build runs on the GPU with no model-specific kernels. RAVE is
@@ -30,14 +30,14 @@ Public surface: `include/brosoundml/rave.h`.
 
 ## Editing, noise, and stereo
 
-`encode()` / `decode()` round-trip a clip reproducibly — the right default for
-editing the latent curves. Two options extend the decoder:
+`encode()` / `decode()` round-trip a clip reproducibly, which is the right default
+for editing the latent curves. Two options extend the decoder:
 
-- **Stochastic noise synth** — `RaveDecodeOptions{add_noise = true}` adds RAVE's
+- **Stochastic noise synth:** `RaveDecodeOptions{add_noise = true}` adds RAVE's
   third synthesis branch, an FFT filtered-noise synthesizer for breathy /
   unvoiced / textural energy. Its white noise is redrawn each call, so pin it
   with a `seed` (or inject a `noise` buffer) when you need reproducibility.
-- **Stereo decode** — RAVE has no stereo decoder; the VST runs the mono decoder
+- **Stereo decode:** RAVE has no stereo decoder; the VST runs the mono decoder
   once per channel and the channels decorrelate only because the discarded latent
   dims are padded with *independent* N(0,1) noise per channel. `decode_multi()`
   reproduces that exactly: `latent_pad_std` is the per-channel pad std

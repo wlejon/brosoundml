@@ -1,20 +1,20 @@
-# G2P — in-tree English grapheme-to-phoneme
+# G2P: in-tree English grapheme-to-phoneme
 
 Kokoro upstream phonemizes text with [misaki](https://github.com/hexgrad/misaki)
 (Apache 2.0), a Python frontend. brosoundml ships an in-tree English G2P at
 `brosoundml::g2p::` so Kokoro can phonemize text with **no misaki/Python
-dependency** — the path that matters for embedded / no-Python deployments. It
+dependency** (important for embedded / no-Python deployments). It
 turns raw English text into the Kokoro phoneme token ids that
 `Kokoro::synthesize()` consumes (US English only). `synthesize()` still accepts
 phoneme ids directly for callers who supply their own.
 
-Public surface: `include/brosoundml/g2p/` — `pos_tagger.h`, `tags.h`,
+Public surface: `include/brosoundml/g2p/` (`pos_tagger.h`, `tags.h`,
 `lexicon.h`, `morphology.h`, `special_cases.h`, `normalizer.h`,
-`phoneme_adapter.h`, `phonemizer.h`.
+`phoneme_adapter.h`, `phonemizer.h`).
 
 ## Pipeline
 
-`Phonemizer` (`phonemizer.h`) is the façade — it orchestrates the components
+`Phonemizer` (`phonemizer.h`) orchestrates the components
 into the `sentence → vector<int32_t>` entry point:
 
 ```
@@ -25,7 +25,7 @@ into the `sentence → vector<int32_t>` entry point:
                             "lead") before lookup.
         ─▶ SpecialCases     hand-authored overrides for words the lexicon gets
                             wrong or can't reach.
-        ─▶ Lexicon          the packed English pronunciation dictionary —
+        ─▶ Lexicon          the packed English pronunciation dictionary:
                             grapheme (+ POS) ─▶ IPA.
         ─▶ Morphology       fallback for out-of-lexicon words: strip affixes,
                             look up the stem, reattach.
@@ -44,7 +44,7 @@ Each component has a detailed spec under `docs/`:
 | Morphology | `morphology.h` | [morphology.md](morphology.md) | affix-strip fallback for out-of-lexicon words |
 | Special cases | `special_cases.h` | [special_cases.md](special_cases.md) | hand-authored overrides |
 | Phoneme adapter + Phonemizer | `phoneme_adapter.h`, `phonemizer.h` | [phonemizer.md](phonemizer.md) | IPA → Kokoro ids, and the orchestrating façade |
-| Normalizer | `normalizer.h` | — | text normalization (numbers, dates, symbols) |
+| Normalizer | `normalizer.h` | - | text normalization (numbers, dates, symbols) |
 
 ## Data and weights
 
@@ -56,8 +56,8 @@ into is loaded by `KokoroConfig::vocab` from the Kokoro `config.json`.
 
 ## Data-prep tools (offline)
 
-- `tools/build_pos_dataset.js` — build the POS-tagger training dataset (Bronze JS).
-- `tools/build_lexicon.js` — pack the English lexicon binary (Bronze JS).
+- `tools/build_pos_dataset.js`: build the POS-tagger training dataset (Bronze JS).
+- `tools/build_lexicon.js`: pack the English lexicon binary (Bronze JS).
 
 The POS tagger itself is trained in-tree by `tests/train_pos_tagger.cpp`
 (`brotensor` training ops), with `tests/eval_pos_confusion.cpp` for evaluation

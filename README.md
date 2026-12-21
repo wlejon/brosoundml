@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 C++ neural audio inference for the
-[bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md) —
+[bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md):
 TTS, STT, diarization, neural codecs, stem separation, audio-text scoring, and
 keyword spotting in a single `brosoundml::` namespace (plus `brosoundml::g2p::`
 for English G2P).
@@ -33,7 +33,7 @@ parity).
 | [Sortformer](docs/sortformer.md) | diarization | CPU + CUDA | NEST FastConformer + 18L transformer; streaming 4-speaker cache |
 | [HiggsAudio v2](docs/higgs-codec.md) | audio ⇄ codes | CPU + CUDA | 25 Hz × 8-codebook RVQ (DAC + HuBERT semantic); bit-exact codes |
 | [RAVE](docs/rave.md) | audio ⇄ latent | CPU + CUDA + Metal + Vulkan | ACIDS/IRCAM v2 neural audio autoencoder; editable PCA latent |
-| [YuE2](include/brosoundml/yue2.h) | lyrics + style → song | CUDA | AR–NAR Mixture-of-Transformers (`yue2*.h`, `yue2_vae.h`) + endless streaming (`bro.music`) |
+| [YuE2](include/brosoundml/yue2.h) | lyrics + style → song | CUDA | AR-NAR Mixture-of-Transformers (`yue2*.h`, `yue2_vae.h`) + endless streaming (`bro.music`) |
 | [CLAP](docs/clap.md) | audio ⇄ text | CPU + CUDA | `laion/larger_clap_general` (HTSAT + RoBERTa, 512-d) |
 | [HTDemucs](include/brosoundml/htdemucs.h) | music → stems | CUDA | Demucs v4 `htdemucs_ft` (drums/bass/other/vocals, ~100 dB SDR) |
 | [Wake-word](docs/wake-word.md) | spotting | CPU + CUDA | 2D BC-ResNet (PCEN) single-keyword streaming spotter + trainer |
@@ -100,16 +100,16 @@ weight-dependent tests skip when checkpoints are absent.
 
 ## Documentation
 
-- [docs/overview.md](docs/overview.md) — device parity, additional modules,
+- [docs/overview.md](docs/overview.md): device parity, additional modules,
   dependencies, `brosoundml-data` lookup, `AudioBuffer` conventions, CI, and
   versioning.
-- [docs/g2p.md](docs/g2p.md) — English G2P pipeline and specs:
+- [docs/g2p.md](docs/g2p.md): English G2P pipeline and specs:
   [pos_tagger](docs/pos_tagger.md), [lexicon](docs/lexicon.md),
   [morphology](docs/morphology.md), [special_cases](docs/special_cases.md),
   [phonemizer](docs/phonemizer.md).
 - Reference & extras: [Qwen3-TTS weights](docs/qwen-tts-weights.md),
   [perf baselines](docs/perf-baselines.md),
-  [multi-stream sessions](docs/multi-stream-sessions.md), and every model guide
+  [multi-stream sessions](docs/multi-stream-sessions.md), and model guides
   under [`docs/`](docs).
 
 ## License

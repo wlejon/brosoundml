@@ -2,7 +2,7 @@
 
 Kokoro-82M is an 82M-parameter text-to-speech model derived from **StyleTTS 2**
 (24 kHz output). Unlike StyleTTS 2 it does not sample a style with a diffusion
-model — the "voice" is a precomputed embedding (a *voice pack*), so synthesis is
+model: the "voice" is a precomputed embedding (a *voice pack*), so synthesis is
 a single deterministic non-autoregressive forward pass. Device-neutral: `load()`
 takes a `brotensor::Device`, and the whole forward pass dispatches through
 brotensor device ops, so a CUDA build runs on the GPU.
@@ -37,7 +37,7 @@ text ──▶ [G2P]──▶ phonemes ──▶ [token ids]
 Kokoro upstream uses the [misaki](https://github.com/hexgrad/misaki) (Apache
 2.0) grapheme-to-phoneme frontend. brosoundml ships an in-tree English G2P at
 `brosoundml::g2p::` that removes that runtime dependency for embedded /
-no-Python deployments — a byte-level Transformer POS tagger, a packed lexicon,
+no-Python deployments: a byte-level Transformer POS tagger, a packed lexicon,
 a morphology fallback, special-case overrides, a text normalizer, and the
 Kokoro phoneme-id adapter, tied together by `Phonemizer` into a
 `sentence → vector<int32_t>` entry point. `Kokoro::synthesize()` still accepts
@@ -59,12 +59,12 @@ The `synth --stream` CLI drives this, one `--ids-file` line per chunk.
 A handful of seams open Kokoro up beyond one-shot synthesis:
 
 - **`make_voice()`** builds a `Voice` from raw style data in memory (rather than
-  a voice-pack file) — for authoring, blending, or otherwise constructing a
+  a voice-pack file) for authoring, blending, or otherwise constructing a
   voice the application holds itself.
 - **`decode_from()`** re-runs only the decoder from the intermediate stages of a
   prior synthesis (the `asr` / `F0_pred` / `N_pred` tensors), so an edited
   pitch/energy curve can be re-rendered without re-running the front half.
-- **`KokoroTrace`** — passing a `KokoroTrace*` to `synthesize()` fills a
+- **`KokoroTrace`**: passing a `KokoroTrace*` to `synthesize()` fills a
   per-stage host copy of the intermediates for introspection / visualization. A
   normal `synthesize()` with no trace requested pays nothing.
 - **Trainable decoder LoRA** (`decoder_lora.h`). The iSTFTNet decoder's AdaIN
@@ -72,7 +72,7 @@ A handful of seams open Kokoro up beyond one-shot synthesis:
   back half (`kokoro_decoder_backward.{h,cpp}`) plus a conditioned LoRA
   (`DecoderLora`) with Adam, checkpoint I/O, and a conditioning gate that is
   exactly identity at condition 0 (so cond = 0 reproduces the base voice). The
-  condition vector is generic — any small control signal (e.g. a style/affect
+  condition vector is generic: any small control signal (e.g. a style/affect
   coordinate) can drive it.
 
 ## brotensor op coverage
@@ -91,21 +91,21 @@ F0 / harmonic-source upsampling is host-side nearest-neighbour plus a depthwise
 
 Two compositions carry the recurrent and style-conditioned parts:
 
-**LSTM is composed, not a brotensor op — but the composition is fast.** The text
+**LSTM is composed, not a brotensor op, and the composition is fast.** The text
 encoder and both predictors are bidirectional-LSTM-based and brotensor has no
 recurrent inference primitive, so `brosoundml::LSTM` / `BiLSTM`
 (`modules.{h,cpp}`) compose the cell from brotensor ops. The input-side
 projection for the whole sequence is hoisted into one batched GEMM; on CUDA the
 remaining per-step recurrent body is captured as a CUDA graph once per cell
-(lazily, cached on the module via `LstmGraphPlan`) and replayed per timestep —
-the same launch-overhead fix as the Qwen Talker decode step. A step is then a
+(lazily, cached on the module via `LstmGraphPlan`) and replayed per timestep
+(the same launch-overhead fix as the Qwen Talker decode step). A step is then a
 staging copy in, one graph launch, and a row copy out.
 
 **The AdaIN/AdaLN affine rides the norm op directly.** `group_norm_forward`'s
 gamma/beta are per-channel and `layernorm_forward_inference_batched`'s are
 per-feature, so the style-conditioned affine is passed straight into the norm
 call: `ada_in_1d_styled` / `ada_layernorm` (`kokoro_modules.cpp`) hand the norm
-`(1 + gamma)` / `beta`. One fused pass — no `nchw_to_sequence` / `modulate`
+`(1 + gamma)` / `beta`. One fused pass: no `nchw_to_sequence` / `modulate`
 transpose chain, no unit-gamma upload.
 
 ## Caveat
@@ -116,9 +116,9 @@ additive noise. Output is intelligible but not bit-equal to upstream.
 
 ## Tools
 
-- `brosoundml_synth` — text → WAV (also `--stream`, `--ids-file`).
-- `brosoundml_kokoro_bench` — throughput benchmark (in-tree G2P, no Python):
-  per-iteration wall time and the realtime factor. Set
+- `brosoundml_synth`: text → WAV (also `--stream`, `--ids-file`).
+- `brosoundml_kokoro_bench`: throughput benchmark (in-tree G2P, no Python),
+  reporting per-iteration wall time and the realtime factor. Set
   `BROSOUNDML_KOKORO_PROFILE=1` for the library's per-stage breakdown.
 
 Weights are converted from the upstream checkpoint by `bronze run scripts/convert-kokoro.js`

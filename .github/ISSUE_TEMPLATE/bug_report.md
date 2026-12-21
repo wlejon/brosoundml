@@ -13,7 +13,7 @@ weights and input; for speech-to-text the transcript, for speech output a
 short clip or a description of what is wrong):
 
 **What brosoundml produced instead** (the output, the error, a crash, or the
-failing `ctest --output-on-failure` output — paste it):
+failing `ctest --output-on-failure` output, pasted below):
 
 ```
 ```

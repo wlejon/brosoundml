@@ -2,7 +2,7 @@
 
 Qwen3-ASR (Alibaba, Jan 2026) is the open speech-to-text series built from
 Qwen3-Omni: 52-language ASR plus language ID. brosoundml targets the HF
-checkpoints (`Qwen/Qwen3-ASR-0.6B` / `-1.7B`) — `config.json` +
+checkpoints (`Qwen/Qwen3-ASR-0.6B` / `-1.7B`), reading `config.json` +
 `model.safetensors` in a model directory, plus the Qwen BPE tokenizer files
 consumed by `brolm::qwen::Tokenizer` (held by the caller; brosoundml takes
 already-tokenized context text and emits token ids). Device-neutral: `load()`
@@ -19,8 +19,8 @@ pipeline); the encoder/decoder module graphs are in
 ```
    1. Log-mel front-end  16 kHz mono PCM -> (frames, 128) log-mel features.
                          Whisper's exact recipe (25 ms / 10 ms / Slaney /
-                         log10 / max-8 clamp / (x+4)/4) but NOT padded to 30 s
-                         — the encoder consumes the true frame count.
+                         log10 / max-8 clamp / (x+4)/4) but NOT padded to 30 s;
+                         the encoder consumes the true frame count.
    2. AuT audio encoder  per-chunk Conv2d stem (3x 3x3 stride-2, applied to
                          independent 100-frame chunks; 8x time downsample,
                          12.5 Hz token rate) + per-chunk sinusoidal positions
@@ -37,7 +37,7 @@ pipeline); the encoder/decoder module graphs are in
                          brosoundml returns the raw id stream.
 ```
 
-The generated stream is the model's native output format —
+The generated stream is the model's native output format:
 `"language <Language><asr_text>transcript…"`, where `<asr_text>` is the special
 id 151704; callers split on it (or decode everything and split on the literal
 once detokenized).
@@ -46,8 +46,8 @@ once detokenized).
 
 `transcribe()` takes a `TranscribeOptions`:
 
-- **`context_ids`** — optional context biasing: already-tokenized text (Qwen BPE
-  ids) placed in the system block of the chat template, biasing recognition
+- **`context_ids`**: optional context biasing, with already-tokenized text (Qwen
+  BPE ids) placed in the system block of the chat template, biasing recognition
   toward names / domain terms appearing in the context.
 - **`on_token`** fires once per generated id for partial-text streaming;
   **`cancel`** is polled once per decoded token (the dominant cost);
@@ -56,22 +56,22 @@ once detokenized).
 
 **Latent tap.** `encode()` runs the AuT encoder + projector only (no decoder)
 and returns the post-projector latents as a `(T, latent_dim)` FP32 tensor on the
-model device, at `config().latent_hz` (12.5 Hz at 16 kHz) — exactly the rows
+model device, at `config().latent_hz` (12.5 Hz at 16 kHz): the exact rows
 `transcribe()` splices into the decoder over the `<|audio_pad|>` block (there is
 one encoder path, not two). A host-copy overload writes the same latents into a
 caller buffer so a bridge harness can drive a decoder on another device/library.
 
 ## brotensor op coverage
 
-Same Qwen3-transformer op set as Qwen3-TTS — `rms_norm`, `rope`, `silu`/SwiGLU,
-GQA self-attention (`flash_attention_varlen_forward`'s FP32 kernel),
-`embedding_lookup`, `softmax`, and `argmax_rows` for the greedy step — plus
+Same Qwen3-transformer op set as Qwen3-TTS (`rms_norm`, `rope`, `silu`/SwiGLU,
+GQA self-attention via `flash_attention_varlen_forward`'s FP32 kernel,
+`embedding_lookup`, `softmax`, and `argmax_rows` for the greedy step), plus
 `stft` + a host power loop + `matmul` (mel front-end) and `conv2d` (the AuT
 stem). No op brotensor lacks.
 
 ## Tools
 
-- `brosoundml_qwen_asr_transcribe` — WAV → detected language + transcript
+- `brosoundml_qwen_asr_transcribe`: WAV → detected language + transcript
   (`--device auto|cpu|gpu|cuda|vulkan|metal`, `--context TEXT`, `--max-new-tokens N`, `--stream`,
   `--ids`).
 

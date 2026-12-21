@@ -31,7 +31,7 @@ Public surface: `include/brosoundml/g2p/special_cases.h` (`SpecialCases`,
 
 The full `apply_stress` engine, number / currency / year parsing, and
 preprocessing-stage tokenization (hyphens, slashes, contractions) are not part of
-this layer — number/currency/year handling lives in the
+this layer; number/currency/year handling lives in the
 [normalizer](phonemizer.md), and the rest in the Phonemizer's preprocessing.
 
 ## TokenContext semantics
@@ -50,7 +50,7 @@ in its right-to-left walk.
 
 ## Rule table
 
-In order — first match wins. `word` is the surface form (case preserved);
+In order; first match wins. `word` is the surface form (case preserved);
 `ptb_pos` is the PTB tag (or empty); `ctx` is the `TokenContext` for this word.
 
 ### Symbol words
@@ -64,7 +64,7 @@ word == "+"                       →  lex.lookup("plus")
 word == "@"                       →  lex.lookup("at")
 ```
 
-`lex.lookup` is called with empty `ptb_pos` — these spell-outs are context-free.
+`lex.lookup` is called with empty `ptb_pos` because these spell-outs are context-free.
 
 ### Dotted acronyms
 
@@ -120,7 +120,7 @@ used / Used / USED:
 ```
 
 `parent_tag` collapses PTB to misaki families (`VB*`→VERB, `NN*`→NOUN, `RB*`/ADV
-→ADV, `JJ*`/ADJ→ADJ, otherwise the tag verbatim) — the same helper the lexicon
+→ADV, `JJ*`/ADJ→ADJ, otherwise the tag verbatim), the same helper the lexicon
 uses for variant selection. The capital `I` in the `I` and `by` rules is misaki's
 diphthong marker (ARPAbet `AY`), the single codepoint U+0049, not the
 orthographic letter. The `vs` match is case-insensitive with an optional trailing
@@ -141,7 +141,7 @@ if i >= 0: replace that "ˌ" with "ˈ"
 return ps
 ```
 
-`ˌ` is U+02CC, `ˈ` is U+02C8 — both 2 bytes in UTF-8, so the last-occurrence
+`ˌ` is U+02CC, `ˈ` is U+02C8 (both 2 bytes in UTF-8), so the last-occurrence
 search and replacement operate on byte offsets with no codepoint accounting.
 Non-letter characters are skipped; an empty result or a missing letter (never for
 A-Z) returns `""`.

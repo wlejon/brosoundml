@@ -16,9 +16,9 @@ The tag inventory is the generated `include/brosoundml/g2p/tags.h`.
 The repo carries the C++ implementation, the in-tree training driver, the
 dataset-builder script, and a hand-authored golden file. It does **not** carry:
 
-- training data (`pos_train.bin` / `pos_val.bin`) — produced by the build script
+- training data (`pos_train.bin` / `pos_val.bin`): produced by the build script
   from a UD checkout outside the repo.
-- trained weights (`pos_tagger/model.bin`) — produced by the trainer and hosted
+- trained weights (`pos_tagger/model.bin`): produced by the trainer and hosted
   in the sibling `brosoundml-data` repo, resolved by the standard path
   convention (caller-supplied path > `BROSOUNDML_DATA_DIR` > `../brosoundml-data`).
 
@@ -42,15 +42,15 @@ via dedicated separator tokens.
 | Activation | GELU |
 | Position encoding | Learned absolute (384 × 192) |
 | Norm | Pre-norm LayerNorm |
-| Attention | `brotensor::flash_attention` (FP32) — the 2 ms/sentence CPU target depends on it |
+| Attention | `brotensor::flash_attention` (FP32); required for the 2 ms/sentence CPU target |
 | Output head | Linear `d_model → NUM_TAGS` |
 | Params | ~3.1 M |
 
 There is no dropout (brotensor has no dropout backward); regularisation during
 training comes from input byte-noise, AdamW decoupled weight decay, and early
 stopping (see "Training"). The encoder block is composed inline in
-`pos_tagger.cpp` from the shared `modules.h` layers (`Linear`, `LayerNorm`) — it
-is small enough not to warrant its own module.
+`pos_tagger.cpp` from the shared `modules.h` layers (`Linear`, `LayerNorm`), as
+it is small enough not to warrant its own module.
 
 ### Input encoding
 
@@ -77,7 +77,7 @@ truncation never splits a word.
 
 One PTB tag per word, in input order. The tag set is whatever the dataset script
 emits, frozen into `include/brosoundml/g2p/tags.h` as a generated header (tag
-table only, no model code). `tags.h` is not hand-edited — it is regenerated if
+table only, no model code). `tags.h` is not hand-edited: it is regenerated if
 the inventory changes, which also bumps a weights version since the head shape
 changes.
 
@@ -152,8 +152,8 @@ lines / `# sent_id` markers. 5% per source is held out for validation.
 
 ### Dataset script
 
-`tools/build_pos_dataset.js` — Bronze JS, one-time, offline, not part of the C++
-build:
+`tools/build_pos_dataset.js` (Bronze JS, one-time, offline, not part of the C++
+build):
 
 - Reads a UD checkout (path passed via CLI flag).
 - Walks the configured treebanks, parses CoNLL-U, collects `(sentence,
@@ -177,7 +177,7 @@ per sentence:
 ```
 
 Word offsets (not `<wsep>` positions) are stored so the file is independent of
-the tokenisation rule — the C++ trainer inserts the specials itself. The script
+the tokenisation rule; the C++ trainer inserts the specials itself. The script
 and the generated `tags.h` are offline data-prep artefacts;
 the `.bin` outputs are not checked in.
 

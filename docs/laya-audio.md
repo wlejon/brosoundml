@@ -37,7 +37,7 @@ cross-attention:
   the projector's FP32 master weights (Adam, cosine schedule, dynamic loss
   scaling in FP16). Everything runs in pure C++20 on `brotensor`.
 - **Supported Laya backbones:**
-  - Multilingual `mmBERT-base` (`T = 1.0`, recommended default — lower hop
+  - Multilingual `mmBERT-base` (`T = 1.0`, recommended default: lower hop
     latency, stronger multilingual and unseen-word recall).
   - English `ModernBERT-large` (`T = 1.9834`, slight edge on English far-field
     meetings).
@@ -50,13 +50,13 @@ gate.
 
 | Task / signal | Recommended structure | Key findings |
 |---|---|---|
-| **Known-vocabulary keywords** | Laya adapter (early/interactive) or streaming ASR + string match (strict FPR) | Adapter reaches 0.992–0.993 AUC on clean English, 0.971–0.977 on far-field AMI meetings, 0.95–0.97 on de/es/fr (VoxPopuli), and fires ~100–180 ms before word end on permissive thresholds. At ≤ 1 % FPR on *unseen* words, ASR string match stays stronger (0.90 vs 0.35–0.51 recall). |
-| **Someone speaking** | Dedicated VAD / 2-layer latent head | 2-layer MLP on the last 2 AuT frames reaches 0.995 AUC at negligible cost; adapter matches (0.994–0.995) and stays quiet on noise/music (< 1 % false yes at p ≥ 0.5). |
+| **Known-vocabulary keywords** | Laya adapter (early/interactive) or streaming ASR + string match (strict FPR) | Adapter reaches 0.992-0.993 AUC on clean English, 0.971-0.977 on far-field AMI meetings, 0.95-0.97 on de/es/fr (VoxPopuli), and fires ~100-180 ms before word end on permissive thresholds. At ≤ 1 % FPR on *unseen* words, ASR string match stays stronger (0.90 vs 0.35-0.51 recall). |
+| **Someone speaking** | Dedicated VAD / 2-layer latent head | 2-layer MLP on the last 2 AuT frames reaches 0.995 AUC at negligible cost; adapter matches (0.994-0.995) and stays quiet on noise/music (< 1 % false yes at p ≥ 0.5). |
 | **Word just ended** | Dedicated small latent head | Probe (0.904) and adapter (0.909) are both bounded by the 80 ms ASR alignment grid. |
-| **In-domain intents & entities** (timer, alarm, math, numbers, times) | Laya adapter (always-on pre-filter / early trigger) | With in-domain audio + transcript distillation, reaches 0.89–0.97 real-label AUC (matching or beating ASR → text Laya) and crosses p = 0.5 a median 1.6–2.4 s *before* speech ends. |
-| **Open-ended / unseen semantic questions** | ASR → text Laya | Text Laya on ASR transcripts agrees with gold-transcript Laya at 0.85–0.99 AUC vs 0.69–0.82 for the adapter on new question families. |
-| **Dialogue acts (3 s window)** | Longer context | Even gold-transcript text Laya caps at 0.62–0.66 AUC on 3 s AMI windows. |
-| **Tone of voice / emotion** | Not supported | Near chance (0.46–0.60 AUC on CREMA-D) for both text routes and transcript-distilled audio adapters; training requires a commercially licensed emotion dataset. |
+| **In-domain intents & entities** (timer, alarm, math, numbers, times) | Laya adapter (always-on pre-filter / early trigger) | With in-domain audio + transcript distillation, reaches 0.89-0.97 real-label AUC (matching or beating ASR → text Laya) and crosses p = 0.5 a median 1.6-2.4 s *before* speech ends. |
+| **Open-ended / unseen semantic questions** | ASR → text Laya | Text Laya on ASR transcripts agrees with gold-transcript Laya at 0.85-0.99 AUC vs 0.69-0.82 for the adapter on new question families. |
+| **Dialogue acts (3 s window)** | Longer context | Even gold-transcript text Laya caps at 0.62-0.66 AUC on 3 s AMI windows. |
+| **Tone of voice / emotion** | Not supported | Near chance (0.46-0.60 AUC on CREMA-D) for both text routes and transcript-distilled audio adapters; training requires a commercially licensed emotion dataset. |
 
 **Product guidance:** Use one shared AuT encoder per stream feeding tiny
 speaking/word-end heads every hop, gating the Laya adapter to run only during
@@ -70,11 +70,11 @@ confirmation) to ASR → text Laya / string match.
 
 | Backbone | 1 question | 10 questions | 18-question panel | AuT encode + project | Laya forward (1 / 10 / 18 q) |
 |---|---|---|---|---|---|
-| `mm` (mmBERT-base) | 9.2 ms p50 / 10.8 ms p95 | 12.5 / 14.1 ms | 15.4–15.5 / 17.4–17.7 ms | 7.5–7.7 ms | 1.4 / 4.5 / 7.8 ms |
-| `en` (ModernBERT-large) | 9.9 / 11.5 ms | 15.8 / 17.4 ms | — | 7.8 ms | 2.1 / 8.1 / — ms |
+| `mm` (mmBERT-base) | 9.2 ms p50 / 10.8 ms p95 | 12.5 / 14.1 ms | 15.4-15.5 / 17.4-17.7 ms | 7.5-7.7 ms | 1.4 / 4.5 / 7.8 ms |
+| `en` (ModernBERT-large) | 9.9 / 11.5 ms | 15.8 / 17.4 ms | - | 7.8 ms | 2.1 / 8.1 / - ms |
 
 For comparison, running offline Parakeet-TDT over a 3 s window or utterance
-prefix costs 73–152 ms per call. The AuT encoder currently re-encodes the full
+prefix costs 73-152 ms per call. The AuT encoder currently re-encodes the full
 3 s window each hop; block-streaming only the partial last 1 s block is the
 primary remaining latency optimization (~3 ms encode target).
 
@@ -93,9 +93,9 @@ Evaluated on held-out unseen-speaker splits (AUC / TPR at 1 % FPR):
 **Streaming early-fire ("boop / unboop"):** Because the adapter recognizes words
 from early syllables, permissive single-hop thresholds (`mm` p ≥ 0.90) fire a
 median 80 ms *before* word end on clean speech (92.5 % recall), and a 150 ms
-(5-hop) hold retracts 80–88 % of false triggers (confirmed fire at +60 ms).
+(5-hop) hold retracts 80-88 % of false triggers (confirmed fire at +60 ms).
 Under strict false-alarm budgets (≤ 10 false boops/keyword-hour), `mm` retains
-~0.51–0.56 recall on clean/parliament speech; wake-word-grade precision requires
+~0.51-0.56 recall on clean/parliament speech; wake-word-grade precision requires
 either a strict threshold + hold or a confirming ASR stage.
 
 ### Free-Form Question Distillation (`mm`, 131-question bank)
@@ -107,12 +107,12 @@ while lifting free-form agreement against gold-transcript Laya:
 
 | Metric (across eval domains) | Keyword-only projector | Distilled projector | ASR → text Laya |
 |---|---|---|---|
-| Trained family + phrasing (vs gold text) | 0.63–0.76 | 0.82–0.93 | 0.85–1.00 |
-| Trained family, new phrasing | 0.65–0.72 | 0.73–0.81 | 0.85–1.00 |
-| Unseen question family | 0.53–0.70 | 0.69–0.82 | 0.85–1.00 |
-| Timers & Such real labels (timer/alarm/math/number/time) | 0.50–0.98 | **0.89–0.97** | 0.85–0.98 |
-| SLURP intents without in-domain audio | 0.59–0.78 | 0.64–0.82 | **0.81–0.97** |
-| CREMA-D tone of voice | 0.44–0.64 | 0.46–0.60 | 0.39–0.56 |
+| Trained family + phrasing (vs gold text) | 0.63-0.76 | 0.82-0.93 | 0.85-1.00 |
+| Trained family, new phrasing | 0.65-0.72 | 0.73-0.81 | 0.85-1.00 |
+| Unseen question family | 0.53-0.70 | 0.69-0.82 | 0.85-1.00 |
+| Timers & Such real labels (timer/alarm/math/number/time) | 0.50-0.98 | **0.89-0.97** | 0.85-0.98 |
+| SLURP intents without in-domain audio | 0.59-0.78 | 0.64-0.82 | **0.81-0.97** |
+| CREMA-D tone of voice | 0.44-0.64 | 0.46-0.60 | 0.39-0.56 |
 
 Because probabilities are calibrated conservatively on terse commands, products
 should apply per-question thresholds and gate content questions on the speaking
@@ -174,7 +174,7 @@ attributions, and release notices are maintained in
 ## Known Limitations
 
 - **Unseen-word strict recall:** Broadening training vocabulary alone leaves
-  unseen-word recall at 1 % FPR around 0.35–0.51; closing that gap likely
+  unseen-word recall at 1 % FPR around 0.35-0.51; closing that gap likely
   requires LoRA on Laya's lower layers or an ASR confirmation pass.
 - **Acoustic coverage:** Children's speech, phone-band audio, languages beyond
   en/de/es/fr, and speech over vocal music are outside the training mix.

@@ -1,4 +1,4 @@
-# AGENTS.md — brosoundml
+# AGENTS.md: brosoundml
 
 ## Role & Boundaries
 
@@ -11,7 +11,7 @@
   - **Diarization:** Sortformer streaming diarizer (`sortformer.h`), embedding/AHC diarizer (`cluster_diarizer.h`).
   - **Codecs, music & audio-text:** HiggsAudio v2 codec (`higgs_codec.h`), RAVE (`rave.h`), YuE2 song generation + endless streaming (`yue2.h`, `yue2_vae.h`, `yue2_stream.h`, `yue2_endless.h`), beat-phase sensors (`beat.h`), HTDemucs stem separation (`htdemucs.h`), CLAP (`clap.h`).
   - **Always-on listening & voice agent:** Wake-word 2D BC-ResNet (`wake.h`, `bc_resnet2d.h`), open-vocab PhonemeSpotter (`phoneme_spotter.h`, `phoneme_model.h`), shared listening stack (`listen_bus.h`, `sensor_hub.h`, `gesture_spotter.h`), duplex voice agent (`voice_agent.h`).
-- **JavaScript binding (`brosoundml_api`):** Mounts `bro.tts`, `bro.stt`, `bro.diar`, `bro.rave`, `bro.music`, `bro.ear`, `bro.voiceAgent`, `bro.wake`, `bro.kws`, `bro.sense`, `bro.gesture`, and `bro.listen`.
+- **JavaScript binding (`brosoundml_api`):** Mounts `bro.tts`, `bro.stt`, `bro.diar`, `bro.rave`, `bro.music`, `bro.ear`, `bro.soundml` (`VoiceAgent`, `BcResnet2d`, `createVoiceAgent`), `bro.createVoiceAgent`, `bro.wake`, `bro.kws`, `bro.sense`, `bro.gesture`, and `bro.listen`.
 - **Sibling dependencies** (`cmake/bro_deps.cmake`, tracking `main`): `bromath`, `bronze` (+ `brass`), `brotensor`, `broimage` (via `brolm`), `brolm`, `broaudio`. Standalone MSVC builds also fetch third-party `SDL` (`SDL3-static`) at its pinned commit for `/MT` CRT parity.
 
 ## Build & Test

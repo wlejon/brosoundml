@@ -5,8 +5,8 @@ first lookup stage of the in-tree G2P stack: input is a word (and an optional
 Penn Treebank POS tag for heteronym disambiguation), output is its IPA
 pronunciation as a UTF-8 string. A miss returns an empty `string_view`, and the
 [Phonemizer](phonemizer.md) falls through to the [morphology](morphology.md)
-slice. The table is phoneme-set-agnostic — IPA strings flow through opaquely; the
-IPA → Kokoro-token mapping is the [adapter](phonemizer.md)'s job, not the
+slice. The table is phoneme-set-agnostic: IPA strings flow through opaquely, and
+the IPA → Kokoro-token mapping is the [adapter](phonemizer.md)'s job, not the
 lexicon's.
 
 Public surface: `include/brosoundml/g2p/lexicon.h` (`Lexicon`).
@@ -18,8 +18,8 @@ packed binary `lexicon_en_us.bin` lives in the sibling
 [`brosoundml-data`](https://huggingface.co/datasets/wlejon/brosoundml-data) repo
 under `g2p/`. brosoundml ships no fetch logic, no manifest, no network code;
 `Lexicon::load(path)` takes a file path and the caller materialises the file.
-The builder script is one-time offline tooling — re-run when misaki upstream
-changes or to bump the format version — and the produced `.bin` is checked into
+The builder script is one-time offline tooling (re-run when misaki upstream
+changes or to bump the format version), and the produced `.bin` is checked into
 `brosoundml-data` so consumers need no Python in their build.
 
 ## Upstream source
@@ -27,9 +27,9 @@ changes or to bump the format version — and the produced `.bin` is checked int
 The lexicon is derived from
 [hexgrad/misaki](https://github.com/hexgrad/misaki)'s US-English dictionaries:
 
-- `misaki/data/us_gold.json` — hand-curated, ~90k words, including the ~790
+- `misaki/data/us_gold.json`: hand-curated, ~90k words, including the ~790
   POS-conditioned heteronym entries.
-- `misaki/data/us_silver.json` — automatically generated, ~93k words, all plain
+- `misaki/data/us_silver.json`: automatically generated, ~93k words, all plain
   (no POS variants). Almost entirely additive to gold (~1 word of overlap).
 
 License: **Apache 2.0** (misaki's); the packed `.bin` inherits it, and
@@ -41,17 +41,17 @@ format version if anything changed structurally).
 ### Source schema
 
 `us_gold.json` is a flat JSON object whose values are either a **plain string**
-(89,411 entries — the IPA, UTF-8) or a **POS-keyed object** (790 entries —
+(89,411 entries: the IPA, UTF-8) or a **POS-keyed object** (790 entries:
 `{"DEFAULT": "ipa", "VERB": "ipa", …}`). Observed POS keys, descending by
-frequency: `DEFAULT` (790), `NOUN` (425), `VERB` (272), `ADJ` (63), `None` (32 —
+frequency: `DEFAULT` (790), `NOUN` (425), `VERB` (272), `ADJ` (63), `None` (32,
 a stringified Python `None`, treated as no variant), `VBD` (4), `ADV` (3), `VBN`
 (3), `VBP` (3), `DT` (1). A `null` value under a POS key (e.g. `"NOUN": null` on
-acronyms) means "no special pronunciation for this POS" — the variant is dropped
+acronyms) means "no special pronunciation for this POS": the variant is dropped
 and the entry's `DEFAULT` covers it. `us_silver.json` is a flat object of plain
 string values.
 
 Keys are mixed case (lowercase-first dominate, ~81k; uppercase-first cover proper
-nouns and acronyms, ~9k). Both casings are preserved verbatim — the lookup relies
+nouns and acronyms, ~9k). Both casings are preserved verbatim: the lookup relies
 on exact-case entries for acronyms like `"AA"` or `"NASA"`. IPA values are UTF-8
 IPA plus a few ASCII capitals (`A I O W Y`) encoding Kokoro-style
 stress/diphthong markers; the byte sequence is treated as opaque, never
@@ -79,7 +79,7 @@ lookup(word, ptb_pos):
 ```
 
 `DEFAULT` is always present on variant entries, so step 6 never falls off the
-end — the builder refuses to write a variant entry missing `DEFAULT`. There is no
+end (the builder refuses to write a variant entry missing `DEFAULT`). There is no
 separate ALLCAPS / Title-case pass: the misaki source already encodes those as
 their own entries (`"AA"` distinct from `"aa"`), which the exact-case-first pass
 picks up, matching misaki's own dictionary lookup semantics.
@@ -91,7 +91,7 @@ ASCII-folded key; overrides are not written to disk and are dropped on reload.
 
 ## File format
 
-A sorted-key flat array — simple, mmap-friendly, uncompressed. All multi-byte
+A sorted-key flat array (simple, mmap-friendly, uncompressed). All multi-byte
 integers are little-endian.
 
 ```

@@ -1,11 +1,11 @@
 # Parakeet-TDT
 
 [NVIDIA Parakeet-TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) is a
-FastConformer encoder feeding a Token-and-Duration Transducer (TDT) decoder —
-the v3 0.6B model is multilingual (25 European languages). brosoundml targets
+FastConformer encoder feeding a Token-and-Duration Transducer (TDT) decoder.
+The v3 0.6B model is multilingual (25 European languages). brosoundml targets
 the HF `transformers` `ParakeetForTDT` checkpoint (`config.json` +
 `model.safetensors`); the unified SentencePiece tokenizer (`tokenizer.json`,
-loaded by `brolm::t5::Tokenizer`) is the caller's, as with Whisper — brosoundml
+loaded by `brolm::t5::Tokenizer`) is the caller's, as with Whisper. brosoundml
 emits token ids plus their encoder-frame positions (×0.08 s) for word
 timestamps. Device-neutral: FP32 on CPU and CUDA, both reproducing the
 reference transcript (validated bit-faithful against the reference checkpoint).
@@ -30,7 +30,7 @@ pipeline); the module graph is in `src/parakeet_modules.h`.
                          projection) and a joint network (relu(enc + dec) ▶
                          token+duration logits). Greedy TDT decode emits a token
                          and a frame-duration per step, skipping `duration`
-                         encoder frames at once — TDT's speed-up.
+                         encoder frames at once (TDT's speed-up).
 ```
 
 The relative-position attention rides `brotensor::self_attention_bias_forward`:
@@ -49,6 +49,6 @@ argmax. No op brotensor lacks.
 
 ## Tools
 
-- `brosoundml_parakeet_transcribe` — WAV → text (also `--timestamps`).
+- `brosoundml_parakeet_transcribe`: WAV → text (also `--timestamps`).
 
 Weights are fetched by `scripts/download-parakeet.sh`.

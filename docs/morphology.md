@@ -5,13 +5,13 @@ An affix-stripping rules engine for `brosoundml::g2p::`. It backstops the
 possessive variants (`'s`, `s'`, trailing `'`) for words the lexicon doesn't
 carry verbatim. The rules and the IPA "glue" they produce are a direct port of
 `misaki/en.py`'s `stem_s` / `stem_ed` / `stem_ing` plus the two possessive
-rewrites. US English only — the British branches in misaki are dropped, since
-brosoundml's lexicon is `us_gold + us_silver`.
+rewrites. US English only (the British branches in misaki are dropped, since
+brosoundml's lexicon is `us_gold + us_silver`).
 
 The [Phonemizer](phonemizer.md) is the only consumer. Morphology exposes only the
 rule chain, not orchestration: it borrows a `const Lexicon&`, lives entirely in
 memory, and `try_phonemize` does **not** attempt a direct lexicon hit on `word`
-itself — the Phonemizer probes the lexicon first and morphology is the miss path.
+itself (the Phonemizer probes the lexicon first and morphology is the miss path).
 
 Public surface: `include/brosoundml/g2p/morphology.h` (`Morphology`).
 
@@ -25,7 +25,7 @@ Public surface: `include/brosoundml/g2p/morphology.h` (`Morphology`).
   intervocalic /t/ → flap (`ɾ`) allophone in stem-final `-t` + `-ed`/`-ing`.
 
 License: Apache 2.0 (misaki's), inherited by the C++ port. No separate NOTICE is
-needed in the code repo — the port is a re-expression of misaki's algorithm
+needed in the code repo, because the port is a re-expression of misaki's algorithm
 rather than a redistribution of its data, and `brosoundml-data/g2p/`'s NOTICE
 already attributes misaki for the lexicon bytes.
 
@@ -42,8 +42,8 @@ try_phonemize(word, ptb_pos):
 ```
 
 This matches misaki's `get_word` fallback chain after special-case rules, a
-direct lexicon hit, and the case-fold pre-rule — none of which live here; they
-belong to the [Phonemizer](phonemizer.md). The chain short-circuits: the first
+direct lexicon hit, and the case-fold pre-rule (none of which live here; they
+belong to the [Phonemizer](phonemizer.md)). The chain short-circuits: the first
 rule producing a non-empty stem IPA wins. `ptb_pos` is forwarded verbatim to
 `Lexicon::lookup` when probing candidate stems.
 
@@ -56,7 +56,7 @@ word.ends_with("'") and lex.lookup(word[:-1], ptb_pos) non-empty:
     return that IPA
 ```
 
-These are pure rewrites — no IPA glue; the result is a copy of the stem's
+These are pure rewrites with no IPA glue; the result is a copy of the stem's
 lexicon IPA.
 
 ## `-s` rule (`stem_s`)
@@ -141,8 +141,8 @@ bytes (`(b & 0xC0) != 0x80`) then forward-decoding. It lives in the .cpp, not th
 header. Membership tests against the small phoneme sets are codepoint comparisons
 over `static constexpr` tables.
 
-On malformed input — empty `word`, a lexicon miss on the stem, or a stem IPA that
-decodes to an empty codepoint sequence — `try_phonemize` returns `""` rather than
+On malformed input (empty `word`, a lexicon miss on the stem, or a stem IPA that
+decodes to an empty codepoint sequence), `try_phonemize` returns `""` rather than
 throwing.
 
 ## API

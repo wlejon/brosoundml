@@ -1,4 +1,4 @@
-# Sortformer — streaming speaker diarization
+# Sortformer: streaming speaker diarization
 
 `brosoundml::Sortformer` runs NVIDIA's **Streaming Sortformer** diarizer
 (`nvidia/diar_streaming_sortformer_4spk-v2.1`): given 16 kHz mono audio it emits,
@@ -26,18 +26,18 @@ diarization member of brosoundml's NeMo family and shares its acoustic backbone
 ```
 
 The FastConformer encoder is the shared `FastConformerEncoder`
-(`src/fastconformer_modules.h`) — the same code Parakeet uses, parameterized by
+(`src/fastconformer_modules.h`), the same code Parakeet uses, parameterized by
 `scale_input` (xscaling), the optional projection/FFN/conv biases, the mel
 `normalize_features` flag, and `mask_padding` (NeMo's length handling: the one
 trailing center-STFT frame is zeroed and masked out of the valid frames).
 
 ## Offline vs streaming
 
-- **`diarize(audio)`** — one pass over the whole clip (NeMo's non-streaming
+- **`diarize(audio)`**: one pass over the whole clip (NeMo's non-streaming
   `forward_infer`). Bit-faithful to the reference: the valid diarization frames
   match NeMo to ~1e-6 (FP32 noise floor); the single trailing center-STFT frame
   is a masked boundary artifact.
-- **`make_session()` + `feed(session, audio, is_last)`** — streaming inference
+- **`make_session()` + `feed(session, audio, is_last)`**: streaming inference
   with the **Arrival-Order Speaker Cache (AOSC)**. The cache holds pre-encode
   (512-d) embeddings of previously seen speakers; each chunk re-runs the
   Conformer layers + head over `[spkcache | fifo | chunk]` and folds the chunk

@@ -1,11 +1,11 @@
-# Multi-stream sessions — load weights once, drive N streams
+# Multi-stream sessions: load weights once, drive N streams
 
-A single loaded model should be able to serve many independent audio streams (or
-synthesis voices) at once without copying its weights. A wake word listens to the
-mic *and* the system-audio loopback; one phoneme model spots a vocabulary on
-several callers; one Kokoro checkpoint speaks for a dozen NPCs. In every case the
-weights are read-only and identical across streams — only the per-stream scratch
-differs.
+A single loaded model serves many independent audio streams (or synthesis
+voices) at once without copying its weights. A wake word listens to the mic
+*and* the system-audio loopback; one phoneme model spots a vocabulary on
+several callers; one Kokoro checkpoint speaks for a dozen NPCs. In every case
+the weights are read-only and identical across streams; only the per-stream
+scratch differs.
 
 This note is the **convention** every model in brosoundml follows so callers get
 one mental model. It is a convention, not a base class: the models share too
@@ -17,11 +17,11 @@ API. What they share is an *ownership contract* and a *vocabulary*.
 
 Split a model into two parts:
 
-1. **Weights — load once, shared, read-only.** Held behind a
+1. **Weights (load once, shared, read-only).** Held behind a
    `std::shared_ptr<const Model>`. Every stream reads the same weight set; nobody
    mutates it. The model's forward methods are `const`.
 
-2. **Session — per-stream mutable scratch, caller-owned.** A plain struct (or a
+2. **Session (per-stream mutable scratch, caller-owned).** A plain struct (or a
    thin handle) holding everything that differs between streams: streaming
    ring-caches, a head's pooling ring, a bound voice, a decode KV-cache. One
    `Session` per stream; N streams = one shared model + N sessions.
@@ -38,7 +38,7 @@ struct ModelSession { /* per-stream scratch on the model's device */ };
 
 class Model {
 public:
-    // Allocate a fresh per-stream session on the model's device. const — reads
+    // Allocate a fresh per-stream session on the model's device. const: reads
     // only layer shapes, so it is callable through shared_ptr<const Model>.
     ModelSession make_session() const;
 
@@ -55,7 +55,7 @@ public:
 - The session type is named **`<Model>Session`** (`PhonemeSession`,
   `BcResnet2dSession`, `KokoroSession`).
 - The factory is **`make_session()`**, `const`, returning a session by value
-  (move-only — the scratch is device tensors).
+  (move-only, since the scratch is device tensors).
 - The work method takes **`session` as its first parameter** and is **`const`**.
 - **`reset(session)`** zeroes a session in place, `const`.
 
@@ -80,26 +80,26 @@ WakeWord loop  (net);   // a second session over the same weights
 
 `WakeWord`, `PhonemeSpotter`, and `KokoroSession` are the reference consumers.
 
-## Concurrency tiers — each model declares one
+## Concurrency tiers
 
 Sharing weights is universal; whether sessions may run *at the same time* is not.
-A model documents its tier:
+Each model documents its tier:
 
 - **Concurrent.** The forward writes only into the session and touches no mutable
   model state, so sessions run truly in parallel with zero cross-talk. The
   streaming conv models are here: `PhonemeNet` and `BcResnet2d`. Their tests pin
-  the guarantee — two sessions interleaved over one net produce bit-identical
+  the guarantee: two sessions interleaved over one net produce bit-identical
   output to each run standalone (cross-talk diff = 0).
 
 - **Serialized.** Sessions share warmed/captured state and/or the single GPU
-  stream, so calls over one model must not overlap — drive them from one worker
+  stream, so calls over one model must not overlap; drive them from one worker
   or queue. `Kokoro` is here: on CUDA and Vulkan (`brotensor::graph_capture_available`)
   its LSTM cells replay a single lazily captured GPU graph whose step buffers
   are shared, and the GPU runs one stream regardless of how many sessions exist.
   The captured graph is voice- and length-independent, so *serial* reuse across
   voices is exact; only *concurrent* calls would race. This is the right tier
-  for NPC turn-taking — many bound voices over one 82M weight set, speaking when
-  scheduled — and it costs nothing the hardware wouldn't already serialize.
+  for NPC turn-taking (many bound voices over one 82M weight set, speaking when
+  scheduled) and it costs nothing the hardware wouldn't already serialize.
 
 Lifting a model from serialized to concurrent means moving its remaining shared
 mutable scratch (e.g. the per-cell captured-graph step buffers) into the
@@ -117,13 +117,13 @@ the streams in parallel; on a single GPU stream it buys nothing.
 | `Parakeet`       | `ParakeetSession`     | Concurrent  | TDT prediction-net LSTM (h, c)             |
 | `QwenAsr`        | `QwenAsrSession`      | Concurrent  | Qwen3 decoder KV-cache (per clip)          |
 | `Sortformer`     | `SortformerSession`   | Serialized  | Arrival-Order Speaker Cache (AOSC) + FIFO queue |
-| `Rave`           | — (none needed)       | Concurrent  | none — stateless, see below                |
+| `Rave`           | none                  | Concurrent  | none (stateless, see below)                |
 | `QwenTts`        | `QwenTtsSession`      | Serialized  | Talker decode session + CodePredictor frame graph (per voice) |
 
 `Whisper` sits at the serialized tier for the same reason as `Kokoro`: its
 decoder replays a lazily-captured GPU step graph (CUDA and Vulkan) whose buffers
 are shared across sessions (re-keyed to each session's cache on switch), so
-calls must not overlap on one model. `Parakeet` reaches the concurrent tier —
+calls must not overlap on one model. `Parakeet` reaches the concurrent tier:
 it has no captured step graph and no `Impl`-resident cache, so sessions are
 fully independent.
 
@@ -137,7 +137,7 @@ decoder holds no captured graph, and `QwenAsrSession` owns the per-stream Qwen3
 decoder KV-cache.
 
 `Rave` needs **no session type at all**: `encode()`/`decode()` are `const` and
-fully stateless — there is no KV-cache, no captured graph, and no RNG on `Impl`
+fully stateless. There is no KV-cache, no captured graph, and no RNG on `Impl`
 (the stochastic noise/latent-pad branches take their randomness from the caller's
 `RaveDecodeOptions`, so they are deterministic given the options). N threads can
 call `decode()` on one shared `Rave` with zero cross-talk.

@@ -2,8 +2,8 @@
 
 The neural audio codec OmniVoice speaks: Boson AI's HiggsAudio v2 tokenizer
 (transformers `HiggsAudioV2TokenizerModel`, `bosonai/higgs-audio-v2-tokenizer`).
-24 kHz mono in, 25 codes per second out — eight residual-VQ codebooks of 1024
-entries (a frame is `hop_length = 960` samples) — and back. brosoundml runs both
+24 kHz mono in, 25 codes per second out (eight residual-VQ codebooks of 1024
+entries; a frame is `hop_length = 960` samples) and back. brosoundml runs both
 halves: the **decoder** serves synthesis (OmniVoice -> codes -> waveform), the
 **encoder** (with its HuBERT-base semantic branch) serves voice cloning
 (reference clip -> codes) and analysis. Both load from the one
@@ -15,8 +15,8 @@ Public surface: `include/brosoundml/higgs_codec.h` (`HiggsCodec`,
 loader), `src/higgs_codec_model.h` (the white-box `HiggsCodecModel`),
 `src/higgs_codec_common.h` (upload / layout / conv helpers + the sinc
 resampler), `src/hubert.{h,cpp}` (HuBERT-base). Every step is a brotensor op
-— conv1d / conv_transpose1d / pad1d, snake, elu, exact gelu, layernorm /
-group_norm, flash attention, embedding lookup, vq_encode, linear — FP32 on
+(conv1d / conv_transpose1d / pad1d, snake, elu, exact gelu, layernorm /
+group_norm, flash attention, embedding lookup, vq_encode, linear), FP32 on
 every backend, so CUDA reproduces CPU to float round-off. No new kernels.
 
 ## Pipeline
@@ -68,7 +68,7 @@ transformers `HubertModel` with the tokenizer's config (`do_stable_layer_norm
 - feature projection: LayerNorm(512) -> Linear(512 -> 768);
 - positional conv: grouped Conv1d(768, k 128, groups 16, padding 64), the
   SamePad trim of the last sample (done as pad (64, 63) + a valid conv), GELU,
-  added to the features, then `encoder.layer_norm` — that sum is hidden state 0;
+  added to the features, then `encoder.layer_norm` (that sum is hidden state 0);
 - 12 post-LN layers: `h = LN(h + attn(h)); h = LN2(h + fc2(gelu(fc1(h))))`,
   12 heads of 64, biases everywhere, bidirectional (no mask);
 - output: the mean of the 13 hidden states (state 0 + each layer's output).
@@ -103,7 +103,7 @@ exponentiate).
 | `quantizer.quantizers.{q}.codebook.embed` | [1024, 64] | codebook `q` (both directions) |
 | `quantizer.quantizers.{q}.project_out.{weight,bias}` | [1024, 64], [1024] | RVQ decode / residual update |
 | `quantizer.quantizers.{q}.project_in.{weight,bias}` | [64, 1024], [64] | RVQ encode |
-| `quantizer.quantizers.{q}.codebook.{embed_avg,cluster_size,inited}` | — | EMA training state, ignored |
+| `quantizer.quantizers.{q}.codebook.{embed_avg,cluster_size,inited}` | - | EMA training state, ignored |
 | `fc2.{weight,bias}` | [256, 1024], [256] | decoder input |
 | `acoustic_decoder.conv1.{weight,bias}` | [1024, 256, 7] | decoder |
 | `acoustic_decoder.block.{i}.snake1.alpha` | [1, 1024>>i, 1] | block pre-Snake |
@@ -126,7 +126,7 @@ exponentiate).
 | `semantic_model.encoder.layers.{l}.attention.{q,k,v,out}_proj.{weight,bias}` | [768, 768] | |
 | `semantic_model.encoder.layers.{l}.{layer_norm,final_layer_norm}.{weight,bias}` | [768] | |
 | `semantic_model.encoder.layers.{l}.feed_forward.{intermediate_dense,output_dense}.{weight,bias}` | [3072,768], [768,3072] | |
-| `decoder_semantic.*`, `fc1.*` | — | training-only (semantic reconstruction), never read |
+| `decoder_semantic.*`, `fc1.*` | - | training-only (semantic reconstruction), never read |
 
 `config.json`: `sample_rate 24000`, `semantic_sample_rate 16000`,
 `codebook_size 1024`, `codebook_dim 64`, `target_bandwidths [.., 2]` ->
@@ -176,9 +176,9 @@ Measured (CPU / CUDA, both cases):
 
 | Check | Result |
 |---|---|
-| decode vs reference waveform | max abs 1.1e-6 / 1.2e-6 (clip), 5.7e-6 / 5.6e-6 (chirp); mean 4e-8 – 5e-7 |
+| decode vs reference waveform | max abs 1.1e-6 / 1.2e-6 (clip), 5.7e-6 / 5.6e-6 (chirp); mean 4e-8 to 5e-7 |
 | HuBERT mean hidden (max abs, ref max ~5) | 6.3e-5 / 1.6e-5 (clip), 1.1e-5 / 6.7e-6 (chirp) |
-| semantic-encoder / acoustic latent / fc output (ref max 14 – 32) | 2e-5 – 1.7e-4 |
+| semantic-encoder / acoustic latent / fc output (ref max 14-32) | 2e-5 to 1.7e-4 |
 | resample vs torchaudio | max abs 2.4e-7 |
 | codes vs reference, all 8 codebooks | 100% (with either resampler input) |
 | CPU vs CUDA decode | max abs 1.2e-6 (clip), 4.5e-6 (chirp) |
@@ -188,7 +188,7 @@ Measured (CPU / CUDA, both cases):
 
 The test skips (printing why) when `weights/omnivoice/audio_tokenizer`, the
 fixture, the test clip or `weights/whisper` is absent. The CPU pass is slow
-(brotensor's CPU conv over 74k-sample, 64–2048-channel activations: ~65 s to
+(brotensor's CPU conv over 74k-sample, 64-2048-channel activations: ~65 s to
 encode and ~26 s to decode the 3 s clip; CUDA does the same in 0.08 s /
 0.02 s), so the whole test takes ~4 min with both devices.
 

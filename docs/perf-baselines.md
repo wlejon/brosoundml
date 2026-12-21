@@ -9,7 +9,7 @@ run-to-run noise.
 CUDA backend. Each figure is the best (min) wall time over the bench's warmed
 iterations, captured with the tools under `tools/`.
 
-## Kokoro-82M — `brosoundml_kokoro_bench --device cuda`
+## Kokoro-82M (`brosoundml_kokoro_bench --device cuda`)
 
 Voice `af_heart`, 152-char line → 155 phonemes → 9.47 s of 24 kHz audio.
 
@@ -18,12 +18,12 @@ Voice `af_heart`, 152-char line → 155 phonemes → 9.47 s of 24 kHz audio.
 | mean synth time | 263.7 ms |
 | realtime factor  | **35.9× RT** |
 
-## Qwen3-TTS 0.6B (CustomVoice) — `brosoundml_qwen_tts_bench`
+## Qwen3-TTS 0.6B (CustomVoice) (`brosoundml_qwen_tts_bench`)
 
 Speaker `serena`, English. Codec is FP32 on both weight modes; the AR Talker /
 CodePredictor loop is what BF16 accelerates.
 
-### codec `decode_codes` (CUDA) — independent of weight precision
+### codec `decode_codes` (CUDA), independent of weight precision
 
 | frames T | ms (FP32 / BF16) | audio | RT | ms/frame | windowed |
 |---|---|---|---|---|---|
@@ -33,7 +33,7 @@ CodePredictor loop is what BF16 accelerates.
 | 600  | 2831 / 2855   | 48.0 s  | ~17×  | ~4.74 | yes |
 | 1200 | 7351 / 7276   | 96.0 s  | ~13×  | ~6.1  | yes |
 
-### full `synthesize()` (CUDA) — end to end, text → 24 kHz wav
+### full `synthesize()` (CUDA), end to end (text → 24 kHz wav)
 
 | text | FP32 | BF16 |
 |---|---|---|
