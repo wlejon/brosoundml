@@ -32,18 +32,9 @@ jobs:
 
       # The dependencies — the siblings, broaudio (the listen host's audio
       # engine), and bronze (with brass) for the api — are fetched at configure
-      # from the heads of their main branches and pre-built below, ahead of the trace. SDL3,
-      # which broaudio needs, is provisioned as in ci.yml.
-      - name: Provision SDL3
-        uses: libsdl-org/setup-sdl@v1
-        with:
-          version: 3.4.12
-          build-type: Release
-          add-to-environment: true
-          install-linux-dependencies: true
-
+      # from the heads of their main branches and pre-built below, ahead of the trace.
       - name: Install Ninja
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ninja-build
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ninja-build libpipewire-0.3-dev libasound2-dev
 
       - name: Configure
         run: cmake -S brosoundml -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug

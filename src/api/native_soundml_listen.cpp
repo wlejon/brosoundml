@@ -254,7 +254,7 @@ Value jsSupported(Value, std::span<const Value>) {
 // render audio session — the candidates for {process: pid}. Empty when loopback
 // is unsupported.
 Value jsApps(Value, std::span<const Value>) {
-    const std::vector<broaudio::AudioProcess> apps = listenHostEnumerateApps();
+    const std::vector<broaudio::PlayingProgram> apps = listenHostEnumerateApps();
     return hostArrayOf(apps.size(), [&](size_t i) {
         ObjectBuilder o;
         o.set("pid", static_cast<double>(apps[i].pid));

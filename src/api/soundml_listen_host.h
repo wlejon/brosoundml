@@ -21,13 +21,13 @@
 // scheduler applies both, in order, on its worker between drains, so the old
 // closure never overlaps the new one and the main thread never touches the
 // bus. The ring has exactly one producer — the mic-tap callback OR the
-// LoopbackCapture callback — so SPSC holds. No locks anywhere. Streams are
+// DeviceStream callback — so SPSC holds. No locks anywhere. Streams are
 // created/destroyed on the main thread.
 //
 // onSpots/onWake/onGestures run on the INFERENCE thread (or inline, from a
 // headless feed); tenants publish into their own SPSC delivery from there.
 
-#include <broaudio/loopback_capture.h>
+#include <broaudio/audio_system.h>
 #include <broaudio/mic_tap.h>
 #include <brosoundml/listen_bus.h>
 #include <brotensor/tensor.h>
@@ -115,7 +115,7 @@ StreamId listenHostDefaultMicId();
 // Is render-side (loopback / per-process) capture available on this build/OS?
 bool listenHostLoopbackSupported();
 // Applications currently holding a render audio session (for an app picker).
-std::vector<broaudio::AudioProcess> listenHostEnumerateApps();
+std::vector<broaudio::PlayingProgram> listenHostEnumerateApps();
 
 // ─── Per-stream member attach / detach (pass nullptr to detach) ──────────────
 // Throws std::runtime_error on a front-end framing mismatch or a source that

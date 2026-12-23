@@ -44,27 +44,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-gcc,    os: ubuntu-24.04, cc: gcc,   cxx: g++,     sdl_args: "" }
-          - { name: linux-clang,  os: ubuntu-24.04, cc: clang, cxx: clang++, sdl_args: "" }
-          - { name: windows-msvc, os: windows-2022, sdl_args: "-DSDL_SHARED=OFF -DSDL_STATIC=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" }
-          - { name: macos-arm64,  os: macos-15,     sdl_args: "" }
+          - { name: linux-gcc,    os: ubuntu-24.04, cc: gcc,   cxx: g++ }
+          - { name: linux-clang,  os: ubuntu-24.04, cc: clang, cxx: clang++ }
+          - { name: windows-msvc, os: windows-2022 }
+          - { name: macos-arm64,  os: macos-15 }
     steps:
       - uses: actions/checkout@v7
         with:
           path: brosoundml
 
       # broaudio backs the listen host (bro.wake / kws / sense / gesture /
-      # listen); it needs SDL3, provisioned the way broaudio's own CI does
-      # (static MSVC runtime on Windows to match this tree's /MT). Tests run
-      # with SDL_AUDIODRIVER=dummy.
-      - name: Provision SDL3
-        uses: libsdl-org/setup-sdl@v1
-        with:
-          version: 3.4.12
-          build-type: Release
-          add-to-environment: true
-          install-linux-dependencies: true
-          cmake-arguments: ${{ matrix.sdl_args }}
+      # listen): PipeWire for its devices, ALSA for its MIDI. Tests run with
+      # BROAUDIO_BACKEND=null.
+      - name: Audio libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev libasound2-dev
 
       - name: Install Ninja (Linux)
         if: runner.os == 'Linux'
@@ -100,7 +94,7 @@ jobs:
 
       - name: Test
         env:
-          SDL_AUDIODRIVER: dummy
+          BROAUDIO_BACKEND: "null"
         run: ctest --test-dir build -C Release --output-on-failure
 
   # ── Coverage ──────────────────────────────────────────────────────────────
@@ -119,16 +113,8 @@ jobs:
         with:
           path: brosoundml
 
-      - name: Provision SDL3
-        uses: libsdl-org/setup-sdl@v1
-        with:
-          version: 3.4.12
-          build-type: Release
-          add-to-environment: true
-          install-linux-dependencies: true
-
       - name: Install gcovr + Ninja
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends gcovr ninja-build
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends gcovr ninja-build libpipewire-0.3-dev libasound2-dev
 
       - name: Configure (instrumented)
         run: |
@@ -141,7 +127,7 @@ jobs:
 
       - name: Test
         env:
-          SDL_AUDIODRIVER: dummy
+          BROAUDIO_BACKEND: "null"
         run: ctest --test-dir build --output-on-failure
 
       # pipefail: piping gcovr into tee otherwise hands the step tee's exit

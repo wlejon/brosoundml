@@ -42,7 +42,7 @@ activations, codec quantization, resampling, autoregressive sampling).
 |---|---|
 | [`brotensor`](https://github.com/wlejon/brotensor) | Unified `Tensor` + device-neutral op surface (including the audio op family) where every model runs |
 | [`brolm`](https://github.com/wlejon/brolm) | Tokenizers used by speech models (`brolm::whisper::Tokenizer`, Qwen BPE, `brolm::t5::Tokenizer`) |
-| [`broaudio`](https://github.com/wlejon/broaudio) | Audio engine the listening stack's host runs on (needs SDL3) |
+| [`broaudio`](https://github.com/wlejon/broaudio) | Audio engine the listening stack's host runs on |
 | [`bromath`](https://github.com/wlejon/bromath) | Header-only math (Vec/Quat/Mat, easing) |
 | [`broimage`](https://github.com/wlejon/broimage) | Not used directly; `brolm` needs it, so it is resolved here too |
 
@@ -61,9 +61,7 @@ The configure log reports where each dependency came from.
 [brass](https://github.com/wlejon/brass) compile inside this build tree because
 `brosoundml_api` (the JavaScript binding `bro` links) binds across `bronze`'s
 C++ embed boundary and must compile against the same `bronze` as the host
-program. Only third-party `SDL` (`SDL3-static`, fetched on standalone MSVC
-builds for static-CRT `/MT` parity) is pinned to a specific commit in
-`CMakeLists.txt`.
+program.
 
 ### CMake Options & Platform Build Notes
 

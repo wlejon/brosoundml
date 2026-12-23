@@ -69,19 +69,6 @@ bro_dependency(broimage GITHUB wlejon/broimage)
 # skipped because it is added with EXCLUDE_FROM_ALL.
 bro_dependency(brolm GITHUB wlejon/brolm)
 
-# broaudio probes for an SDL3 and would take an installed one built against the
-# DLL CRT (/MD). This standalone tree is static-CRT (/MT, above), and a /MD
-# static library does not link into a /MT executable (unresolved __imp_* CRT
-# imports the moment the api's listen host pulls in broaudio::Engine). So
-# standalone on MSVC, build SDL3 from the pinned source under this tree's own
-# runtime setting; inside bro SDL3::SDL3-static already exists and this is
-# skipped.
-if(MSVC AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
-   AND NOT TARGET SDL3::SDL3 AND NOT TARGET SDL3::SDL3-static)
-    bro_dependency(SDL GITHUB libsdl-org/SDL REF 1df279a04f604bc50b6f36c9e903b5e64c4fe2a3 THIRD_PARTY
-                   TARGET SDL3-static OPTIONS SDL_SHARED=OFF SDL_STATIC=ON SDL_TEST_LIBRARY=OFF)
-endif()
-
 # broaudio — sibling audio engine library
 bro_dependency(broaudio GITHUB wlejon/broaudio)
 
