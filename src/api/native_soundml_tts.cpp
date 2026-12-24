@@ -298,24 +298,32 @@ Value setAssets(Value, std::span<const Value> a) {
     return ev::undefined();
 }
 
-// bro.tts.phonemize(text) -> Int32Array (English; no language option yet)
-Value phonemize(Value, std::span<const Value> a) {
-    if (!isStringArg(a, 0)) return ev::throwTypeError("phonemize(text): text required");
-    {
-        bool _caught = false;
-        std::string _err;
-        try {
+// The phonemizer built on first use, and what `use` makes of it and the text;
+// missing assets are an Error that names them.
+template <class Use>
+Value withPhonemizer(const char* name, std::span<const Value> a, Use use) {
+    if (!isStringArg(a, 0)) return ev::throwTypeError(std::string(name) + "(text): text required");
+    std::string err;
+    try {
         if (!g_phonemizer) {
             brotensor::init();
             g_phonemizer = buildPhonemizer();
         }
-        return makeInt32Array(g_phonemizer->phonemizer->phonemize(strAt(a, 0)));
+        return use(*g_phonemizer->phonemizer, strAt(a, 0));
     } catch (const std::exception& e) {
-            _caught = true;
-            _err = std::string("phonemize: ") + e.what();
-        }
-        return _caught ? ev::throwError(_err) : ev::undefined();
+        err = std::string(name) + ": " + e.what();
     }
+    return ev::throwError(err);
+}
+
+// bro.tts.phonemize(text) -> Int32Array of Kokoro ids (English; no language option yet)
+Value phonemize(Value, std::span<const Value> a) {
+    return withPhonemizer("phonemize", a, [](const auto& p, const std::string& text) { return makeInt32Array(p.phonemize(text)); });
+}
+
+// bro.tts.ipa(text) -> string: the same, before it is made into ids
+Value ipa(Value, std::span<const Value> a) {
+    return withPhonemizer("ipa", a, [](const auto& p, const std::string& text) { return ev::fromUtf8(p.phonemize_to_ipa(text)); });
 }
 
 // bro.tts.synthesize(model, ...) -> AsyncHandle, dispatched on the class:
@@ -383,6 +391,7 @@ void installTts(ObjectBuilder& bro) {
     tts.def("loadSpeakerEncoder", 2, loadSpeakerEncoder);
     tts.def("loadHiggsCodec", 2, loadHiggsCodec);
     tts.def("phonemize", 2, phonemize);
+    tts.def("ipa", 1, ipa);
     tts.def("setAssetRoot", 1, setAssetRoot);
     tts.def("setAssets", 1, setAssets);
     tts.def("synthesize", 4, ttsSynthesize);
