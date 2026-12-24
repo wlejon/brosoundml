@@ -186,7 +186,9 @@ void shutdownAsyncJobs() {
         all.swap(reg.jobs);
     }
     for (auto& job : all) job->state->handle->cancelled.store(true, std::memory_order_release);
-    for (auto& job : all) finishJob(job);
+    // ~AsyncJob joins, and releases the callbacks uncalled: the realm they
+    // would run in is going away, and the page's engine may be gone already.
+    all.clear();
 }
 
 } // namespace brosoundml::api

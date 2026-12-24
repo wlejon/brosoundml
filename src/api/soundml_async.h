@@ -70,8 +70,8 @@ void tickAsyncJobs();
 // True while any job launched from this thread is still running.
 bool hasAsyncJobs();
 
-// Cancel and join every in-flight job, then run their done() so rooted
-// callbacks are released. Call at realm teardown on the owning thread.
+// Cancel and join every in-flight job and release its rooted callbacks, none
+// of which is called. Call at realm teardown on the owning thread.
 void shutdownAsyncJobs();
 
 } // namespace brosoundml::api
