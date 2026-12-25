@@ -51,11 +51,24 @@ int retentionSecondsArg(std::span<const Value> a) {
     return (!a.empty() && ev::isNumber(a[0])) ? static_cast<int>(ev::toDouble(a[0])) : 0;
 }
 
-// { active, seconds, rate, hop, frameRate, streamFrame, heldFrames, heldSeconds }
+// pause() closes the stream's source and keeps what was heard; resume() opens
+// it again and the frames go on from there.
+Value setPaused(StreamId id, bool paused, const char* who) {
+    std::string why;
+    try {
+        listenStreamSetPaused(id, paused);
+    } catch (const std::exception& e) {
+        why = e.what();
+    }
+    return why.empty() ? ev::undefined() : ev::throwError(std::string(who) + ": " + why);
+}
+
+// { active, paused, seconds, rate, hop, frameRate, streamFrame, heldFrames, heldSeconds }
 // — retention status for a UI / scrubber.
 Value makeRetentionInfo(const ListenRetentionInfo& r) {
     ObjectBuilder o;
     o.set("active", r.active);
+    o.set("paused", r.paused);
     o.set("seconds", static_cast<double>(r.seconds));
     o.set("rate", static_cast<double>(r.rate));
     o.set("hop", static_cast<double>(r.hop));
@@ -105,6 +118,14 @@ Value jsInfo(Value, std::span<const Value>) {
     return makeRetentionInfo(listenStreamRetentionInfo(listenHostDefaultMicId()));
 }
 
+Value jsPause(Value, std::span<const Value>) {
+    return setPaused(listenHostDefaultMicId(), true, "bro.listen.pause");
+}
+
+Value jsResume(Value, std::span<const Value>) {
+    return setPaused(listenHostDefaultMicId(), false, "bro.listen.resume");
+}
+
 // ─── ListenStream methods ────────────────────────────────────────────────────
 
 Value jsStreamRetain(Value self, std::span<const Value> a) {
@@ -130,6 +151,18 @@ Value jsStreamInfo(Value self, std::span<const Value>) {
     StreamHandle* h = streamSelf(self);
     if (!h) return ev::throwTypeError("info: not a ListenStream");
     return makeRetentionInfo(listenStreamRetentionInfo(h->id));
+}
+
+Value jsStreamPause(Value self, std::span<const Value>) {
+    StreamHandle* h = streamSelf(self);
+    if (!h) return ev::throwTypeError("pause: not a ListenStream");
+    return setPaused(h->id, true, "stream.pause");
+}
+
+Value jsStreamResume(Value self, std::span<const Value>) {
+    StreamHandle* h = streamSelf(self);
+    if (!h) return ev::throwTypeError("resume: not a ListenStream");
+    return setPaused(h->id, false, "stream.resume");
 }
 
 // stream.feed(Float32Array) — scripted/headless feed at the stream's rate. The
@@ -291,6 +324,8 @@ void installListen(ObjectBuilder& bro) {
             b.def("audio",  2, jsStreamAudio);
             b.def("frame",  0, jsStreamFrame);
             b.def("info",   0, jsStreamInfo);
+            b.def("pause",  0, jsStreamPause);
+            b.def("resume", 0, jsStreamResume);
             b.def("feed",   1, jsStreamFeed);
             b.def("close",  0, jsStreamClose);
         },
@@ -304,6 +339,8 @@ void installListen(ObjectBuilder& bro) {
     listen.def("audio",     2, jsAudio);
     listen.def("frame",     0, jsFrame);
     listen.def("info",      0, jsInfo);
+    listen.def("pause",     0, jsPause);
+    listen.def("resume",    0, jsResume);
     listen.set("ListenStream", g_streamClass.constructor());
     bro.set("listen", listen.get());
 }

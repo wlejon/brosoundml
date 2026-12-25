@@ -64,6 +64,7 @@ inline constexpr StreamId kInvalidStream = 0;
 
 struct ListenRetentionInfo {
     bool         active = false;
+    bool         paused = false;
     int          seconds = 0;
     int          rate = 0;
     int          hop = 0;
@@ -146,6 +147,12 @@ brosoundml::ListenFeedResult listenStreamFeedInline(StreamId id,
 // → run the bus synchronously now and return the result. The handle's .feed().
 brosoundml::ListenFeedResult listenStreamFeed(StreamId id,
                                               const float* samples, int n);
+
+// Close the stream's source (the microphone, when nothing else listens to it),
+// keeping its members, retained audio and frame axis; false opens it again and
+// goes on from there. A paused stream takes no feed either. Throws
+// std::runtime_error when the source cannot be opened again. Main thread only.
+void listenStreamSetPaused(StreamId id, bool paused);
 
 // ─── Stream retention (opt-in) ──────────────────────────────────────────────
 //

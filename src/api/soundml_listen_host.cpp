@@ -217,6 +217,7 @@ struct ListenStream {
     bool         keepInfra = false;   // explicitly-opened streams hold their
                                       // source up across membership changes;
                                       // the default mic stream is tenant-gated.
+    bool         paused = false;      // its source is closed, all else is kept
 
     // Infra: created when the stream goes active, dropped when it goes idle.
     std::shared_ptr<brosoundml::ListenBus>     bus;
@@ -254,6 +255,35 @@ struct ListenStream {
     // Bring up source + ring + bus. Throws on source failure.
     void ensureInfra() {
         if (bus) return;
+        auto newBus = std::make_shared<brosoundml::ListenBus>();   // KWS recipe
+        const int rate = newBus->sample_rate();
+        auto newRing = std::make_shared<PcmRing>(
+            static_cast<std::size_t>(rate) * 2u);
+        if (!paused) openSource(rate, newRing);
+
+        bus  = std::move(newBus);
+        ring = std::move(newRing);
+
+        if (retentionSeconds > 0) {
+            retention->configure(retentionSeconds, bus->sample_rate(),
+                                 bus->config().hop_length);
+        }
+    }
+
+    // Close the source and keep the rest (bus, retained audio, frame axis), or
+    // open it again to go on from there. Throws when it cannot be opened, and
+    // the stream is still paused then.
+    void setPaused(bool on) {
+        if (on == paused) return;
+        if (bus) {
+            if (on) closeSource();
+            else openSource(bus->sample_rate(), ring);
+        }
+        paused = on;
+    }
+
+    // Start capturing into `into`. Throws on failure.
+    void openSource(int rate, const std::shared_ptr<PcmRing>& into) {
         broaudio::Engine* audio = audioEngine();
         if (!audio) {
             throw std::runtime_error("listen host: audio engine not available");
@@ -266,11 +296,6 @@ struct ListenStream {
         if (std::string refused = broaudio::checkCaptureGate(what); !refused.empty()) {
             throw std::runtime_error("listen host: " + refused);
         }
-        auto newBus = std::make_shared<brosoundml::ListenBus>();   // KWS recipe
-        const int rate = newBus->sample_rate();
-        auto newRing = std::make_shared<PcmRing>(
-            static_cast<std::size_t>(rate) * 2u);
-        auto ringRef = newRing;
         const StreamId sid = id;
         auto onRevoked = [sid](const std::string& refusal) { revokeStream(sid, refusal); };
 
@@ -282,14 +307,14 @@ struct ListenStream {
             tapCfg.targetRate  = rate;
             tapCfg.chunkFrames = 0;
             tapCfg.agc         = false;
+            tapCfg.live        = true;
             tapCfg.onRevoked   = onRevoked;
             const broaudio::MicTapId tap = audio->addMicTap(
                 tapCfg,
-                [ringRef](const float* s, int n) { ringRef->tryWrite(s, n); });
+                [into](const float* s, int n) { into->tryWrite(s, n); });
             if (tap == broaudio::kInvalidMicTapId) {
                 throw std::runtime_error("listen host: addMicTap failed");
             }
-            if (!audio->isMicCapturing()) audio->startMicCapture();
             tapId = tap;
         } else {
             // What the machine plays, or one program.
@@ -310,31 +335,27 @@ struct ListenStream {
                 [](void* ring, const broaudio::AudioBlock& b) {
                     static_cast<PcmRing*>(ring)->tryWrite(b.in, b.frames);
                 },
-                newRing.get(), &error);
+                into.get(), &error);
             if (loopback && !loopback->waitOpen(3.0)) {
                 error = loopback->inputInfo().error;
                 loopback.reset();
             }
             if (!loopback) throw std::runtime_error("listen host: loopback capture failed: " + error);
         }
-
-        bus  = std::move(newBus);
-        ring = std::move(newRing);
-
-        if (retentionSeconds > 0) {
-            retention->configure(retentionSeconds, bus->sample_rate(),
-                                 bus->config().hop_length);
-        }
     }
 
-    void teardownInfra() {
-        // Producer first, so no more samples enter the ring.
+    void closeSource() {
         broaudio::Engine* audio = existingAudioEngine();
         if (audio && tapId != broaudio::kInvalidMicTapId) {
             audio->removeMicTap(tapId);
         }
         tapId = broaudio::kInvalidMicTapId;
         loopback.reset();
+    }
+
+    void teardownInfra() {
+        // Producer first, so no more samples enter the ring.
+        closeSource();
         removePumpIfAny();
         ring.reset();
         bus.reset();
@@ -389,7 +410,7 @@ struct ListenStream {
 
     brosoundml::ListenFeedResult feedInline(const float* samples, int n) {
         brosoundml::ListenFeedResult r;
-        if (!bus) return r;
+        if (!bus || paused) return r;
         retention->write(samples, n);
         brotensor::DeviceScope scope(scopeDevice());
         r = bus->feed(samples, n, hub.get(), spotter.get(), wake.get(),
@@ -601,7 +622,7 @@ bool listenStreamTapStats(StreamId id, broaudio::MicTapStats& out) {
 
 void listenStreamWriteRing(StreamId id, const float* samples, int n) {
     ListenStream* s = g_mgr.find(id);
-    if (s && s->ring) s->ring->write(samples, n);
+    if (s && s->ring && !s->paused) s->ring->write(samples, n);
 }
 
 brosoundml::ListenFeedResult listenStreamFeedInline(StreamId id,
@@ -618,11 +639,15 @@ brosoundml::ListenFeedResult listenStreamFeed(StreamId id,
     // Threaded: hand the samples to the live ring; the inference worker drains
     // it and delivers any events through the attached members' callbacks.
     if (listenHostThreaded()) {
-        if (s->ring) s->ring->write(samples, n);
+        listenStreamWriteRing(id, samples, n);
         return {};
     }
     // Headless / no worker: run the bus now on this thread for every member.
     return s->feedInline(samples, n);
+}
+
+void listenStreamSetPaused(StreamId id, bool paused) {
+    if (ListenStream* s = g_mgr.find(id)) s->setPaused(paused);
 }
 
 void listenStreamSetRetention(StreamId id, int seconds) {
@@ -644,7 +669,9 @@ int listenStreamReadAudio(StreamId id, std::int64_t startFrame,
 ListenRetentionInfo listenStreamRetentionInfo(StreamId id) {
     ListenStream* s = g_mgr.find(id);
     if (!s) return ListenRetentionInfo{};
-    return s->retention->snapshotInfo();
+    ListenRetentionInfo info = s->retention->snapshotInfo();
+    info.paused = s->paused;
+    return info;
 }
 
 }  // namespace brosoundml::api
