@@ -6,6 +6,7 @@
 
 #include "qwen_tts_talker.h"          // internal: white-box Talker forward validation
 #include "qwen_tts_code_predictor.h"  // internal: white-box Code Predictor validation
+#include "qwen_tts_device.h"          // internal: zero_bias
 #include "qwen_tts_generate.h"        // internal: dual-track AR loop + prefill assembly
 #include "qwen_tts_speaker_encoder.h" // internal: Base ECAPA-TDNN x-vector encoder
 
@@ -23,6 +24,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "test_device.h"
@@ -73,6 +75,19 @@ static int run() {
               "load() on a missing directory throws");
         CHECK(throws_runtime_error([&] { q.synthesize("hi", "serena"); }),
               "synthesize() before load() throws");
+    }
+
+    // ─── The shared zero bias ───────────────────────────────────────────────
+    // Captured graphs hold its address and outlive the worker thread that
+    // recorded them, so every thread must be given the same buffer.
+    {
+        const brotensor::Device dev = brotensor::default_device();
+        const void* here = brosoundml::qtd::zero_bias(dev, 1237, brotensor::Dtype::FP32).data;
+        const void* there = nullptr;
+        std::thread([&] {
+            there = brosoundml::qtd::zero_bias(dev, 1237, brotensor::Dtype::FP32).data;
+        }).join();
+        CHECK(here != nullptr && here == there, "one zero bias for all threads");
     }
 
     // ─── Real-weights smoke (opt-in) ───────────────────────────────────────

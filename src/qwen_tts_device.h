@@ -16,6 +16,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <list>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -68,15 +70,23 @@ inline bt::Tensor gather_rows(const bt::Tensor& W, const bt::Tensor& idx) {
 // requires a bias, but the projections in the transformer loops have none — and
 // the AR loop calls linear ~700×/frame, so allocating + memset-zeroing a fresh
 // bias each time is ~700 needless ops/frame. The zero bias is constant per
-// (device, width, dtype), so it is built once and reused (its device buffer
-// outlives any later cache growth — Tensor move preserves the pointer).
+// (device, width, dtype), so it is built once and kept for the life of the
+// process, shared by all threads: a captured graph holds its address, and
+// outlives the worker thread that recorded it. Never destroyed, so nothing is
+// freed after the device at exit.
 inline const bt::Tensor& zero_bias(bt::Device dev, int rows, bt::Dtype dt) {
     struct Entry { bt::Device dev; int rows; bt::Dtype dt; bt::Tensor t; };
-    static thread_local std::vector<Entry> cache;
-    for (Entry& e : cache)
+    struct Cache { std::mutex mu; std::list<Entry> entries; };   // list: references stay valid
+    static Cache& cache = *new Cache();
+    std::lock_guard<std::mutex> lk(cache.mu);
+    for (Entry& e : cache.entries)
         if (e.dev == dev && e.rows == rows && e.dt == dt) return e.t;
-    cache.push_back(Entry{dev, rows, dt, bt::Tensor::zeros_on(dev, rows, 1, dt)});
-    return cache.back().t;
+    // Uploaded, not memset on this thread's stream: whole for every thread.
+    const std::vector<float> zeros(static_cast<std::size_t>(rows), 0.0f);
+    bt::Tensor t = bt::Tensor::from_host_on(dev, zeros.data(), rows, 1);
+    if (dt != bt::Dtype::FP32) t = bt::Tensor::zeros_on(dev, rows, 1, dt);
+    cache.entries.push_back(Entry{dev, rows, dt, std::move(t)});
+    return cache.entries.back().t;
 }
 
 // Y = X @ W^T (+ bias). A null bias uses a cached zero bias on W's device.
