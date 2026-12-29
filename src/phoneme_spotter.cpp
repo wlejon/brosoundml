@@ -107,6 +107,7 @@ struct PhonemeSpotter::Impl {
     void publish_progress(const std::vector<TemplateMatcher>& ms) {
         const std::uint32_t s0 = prog_seq.load(std::memory_order_relaxed);
         prog_seq.store(s0 + 1, std::memory_order_release);   // odd: writing
+        std::atomic_thread_fence(std::memory_order_release);
         prog_pub.frames     = frames_total;
         prog_pub.generation = tmpl_generation;
         int n = static_cast<int>(ms.size());
@@ -149,6 +150,7 @@ struct PhonemeSpotter::Impl {
     void publish_posterior(const float* p, int K) {
         const std::uint32_t s0 = post_seq.load(std::memory_order_relaxed);
         post_seq.store(s0 + 1, std::memory_order_release);   // odd: writing
+        std::atomic_thread_fence(std::memory_order_release);
         for (int k = 0; k < K; ++k)
             last_post[static_cast<std::size_t>(k)] = p[k];
         post_valid = true;
@@ -165,6 +167,7 @@ struct PhonemeSpotter::Impl {
         // Invalidate the posterior snapshot.
         const std::uint32_t s0 = post_seq.load(std::memory_order_relaxed);
         post_seq.store(s0 + 1, std::memory_order_release);
+        std::atomic_thread_fence(std::memory_order_release);
         post_valid = false;
         post_seq.store(s0 + 2, std::memory_order_release);
         // Re-publish progress so readers see the cleared alignments. The
@@ -736,13 +739,15 @@ std::vector<float> PhonemeSpotter::last_posterior() const {
         const std::uint32_t s1 = impl_->post_seq.load(std::memory_order_acquire);
         if (s1 & 1u) continue;                       // a write is in flight
         if (!impl_->post_valid) {
+            std::atomic_thread_fence(std::memory_order_acquire);
             const std::uint32_t s2 =
-                impl_->post_seq.load(std::memory_order_acquire);
+                impl_->post_seq.load(std::memory_order_relaxed);
             if (s1 == s2) return {};                 // no frame yet
             continue;
         }
         std::vector<float> out(impl_->last_post.begin(), impl_->last_post.end());
-        const std::uint32_t s2 = impl_->post_seq.load(std::memory_order_acquire);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const std::uint32_t s2 = impl_->post_seq.load(std::memory_order_relaxed);
         if (s1 == s2) return out;                    // stable snapshot
     }
 }
@@ -757,7 +762,8 @@ ProgressSnapshot PhonemeSpotter::progress_snapshot() const {
         const std::uint32_t s1 = impl_->prog_seq.load(std::memory_order_acquire);
         if (s1 & 1u) continue;                       // writer mid-publish
         out = impl_->prog_pub;
-        const std::uint32_t s2 = impl_->prog_seq.load(std::memory_order_acquire);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const std::uint32_t s2 = impl_->prog_seq.load(std::memory_order_relaxed);
         if (s1 == s2) return out;                    // stable snapshot
     }
 }
