@@ -217,6 +217,12 @@ void PLBert::forward(const std::vector<int32_t>& input_ids,
                     " exceeds max_position_embeddings " +
                     std::to_string(cfg.max_position_embeddings));
     }
+    const int V = word_embeddings.rows;
+    for (int i = 0; i < L; ++i) {
+        if (input_ids[static_cast<std::size_t>(i)] < 0 || input_ids[static_cast<std::size_t>(i)] >= V) {
+            fail(where, "input token id out of range");
+        }
+    }
     const int E = word_embeddings.cols;       // embedding_size (128)
     const int H = cfg.hidden_size;            // 768
     const int F = cfg.intermediate_size;      // 2048

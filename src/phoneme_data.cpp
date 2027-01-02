@@ -20,6 +20,21 @@ namespace {
     throw std::runtime_error("brosoundml: " + where + ": " + msg);
 }
 
+std::uint64_t remaining_file_bytes(std::FILE* f) {
+#ifdef _WIN32
+    const std::int64_t pos = _ftelli64(f);
+    if (pos < 0 || _fseeki64(f, 0, SEEK_END) != 0) return 0;
+    const std::int64_t end = _ftelli64(f);
+    if (_fseeki64(f, pos, SEEK_SET) != 0) return 0;
+#else
+    const off_t pos = ftello(f);
+    if (pos < 0 || fseeko(f, 0, SEEK_END) != 0) return 0;
+    const off_t end = ftello(f);
+    if (fseeko(f, pos, SEEK_SET) != 0) return 0;
+#endif
+    return (end > pos) ? static_cast<std::uint64_t>(end - pos) : 0;
+}
+
 // Frame count for an N-sample clip under the mel.h framing formula:
 //   n_frames(N) = 1 + (N - win) / hop   (floor; 0 if N < win)
 int framing_n_frames(int n_samples, int win_length, int hop_length) {
@@ -580,22 +595,37 @@ PhonemeDataset read_phoneme_dataset(const std::string& path) {
         ds.header.n_mels      = static_cast<int>(r_u32(f, "read_phoneme_dataset"));
         ds.class_map = read_classmap(f);
         const std::uint32_t clip_count = r_u32(f, "read_phoneme_dataset");
+        // Each clip stores at least n_samples (4B) + n_frames (4B).
+        std::uint64_t rem = remaining_file_bytes(f);
+        if (static_cast<std::uint64_t>(clip_count) > rem / 8)
+            fail("read_phoneme_dataset", "clip_count exceeds remaining file size");
 
         ds.clips.reserve(clip_count);
         for (std::uint32_t c = 0; c < clip_count; ++c) {
             PhonemeClip clip;
+            if (rem < 4) fail("read_phoneme_dataset", "truncated n_samples");
             const std::int32_t n_samples = r_i32(f, "read_phoneme_dataset");
+            rem -= 4;
             if (n_samples < 0)
                 fail("read_phoneme_dataset", "negative n_samples");
+            const std::uint64_t pcm_bytes = static_cast<std::uint64_t>(n_samples) * sizeof(int16_t);
+            if (pcm_bytes > rem)
+                fail("read_phoneme_dataset", "n_samples exceeds remaining file size");
             clip.pcm.resize(static_cast<std::size_t>(n_samples));
             if (n_samples &&
                 std::fread(clip.pcm.data(), sizeof(int16_t),
                            static_cast<std::size_t>(n_samples), f) !=
                 static_cast<std::size_t>(n_samples))
                 fail("read_phoneme_dataset", "truncated PCM payload");
+            rem -= pcm_bytes;
+            if (rem < 4) fail("read_phoneme_dataset", "truncated n_frames");
             const std::int32_t n_frames = r_i32(f, "read_phoneme_dataset");
+            rem -= 4;
             if (n_frames < 0)
                 fail("read_phoneme_dataset", "negative n_frames");
+            const std::uint64_t label_bytes = static_cast<std::uint64_t>(n_frames) * sizeof(int16_t);
+            if (label_bytes > rem)
+                fail("read_phoneme_dataset", "n_frames exceeds remaining file size");
             const int expect = framing_n_frames(n_samples, ds.header.win_length,
                                                 ds.header.hop_length);
             if (n_frames != expect)
@@ -609,6 +639,7 @@ PhonemeDataset read_phoneme_dataset(const std::string& path) {
                            static_cast<std::size_t>(n_frames), f) !=
                 static_cast<std::size_t>(n_frames))
                 fail("read_phoneme_dataset", "truncated label payload");
+            rem -= label_bytes;
             ds.clips.push_back(std::move(clip));
         }
     } catch (...) {
@@ -908,13 +939,23 @@ PhonemeMelCache read_phoneme_melcache(const std::string& path) {
             fail("read_phoneme_melcache", "non-positive n_mels");
         mc.class_map = read_classmap(f);
         const std::uint32_t clip_count = r_u32(f, "read_phoneme_melcache");
+        // Each clip stores at least n_frames (4B).
+        std::uint64_t rem = remaining_file_bytes(f);
+        if (static_cast<std::uint64_t>(clip_count) > rem / 4)
+            fail("read_phoneme_melcache", "clip_count exceeds remaining file size");
 
         mc.clips.reserve(clip_count);
         for (std::uint32_t c = 0; c < clip_count; ++c) {
             PhonemeMelClip clip;
+            if (rem < 4) fail("read_phoneme_melcache", "truncated n_frames");
             const std::int32_t n_frames = r_i32(f, "read_phoneme_melcache");
+            rem -= 4;
             if (n_frames < 0)
                 fail("read_phoneme_melcache", "negative n_frames");
+            const std::uint64_t per_frame =
+                static_cast<std::uint64_t>(mc.header.n_mels) * sizeof(float) + sizeof(int16_t);
+            if (per_frame == 0 || static_cast<std::uint64_t>(n_frames) > rem / per_frame)
+                fail("read_phoneme_melcache", "mel payload exceeds remaining file size");
             const std::size_t mel_n =
                 static_cast<std::size_t>(mc.header.n_mels) *
                 static_cast<std::size_t>(n_frames);
@@ -928,6 +969,7 @@ PhonemeMelCache read_phoneme_melcache(const std::string& path) {
                            static_cast<std::size_t>(n_frames), f) !=
                 static_cast<std::size_t>(n_frames))
                 fail("read_phoneme_melcache", "truncated label payload");
+            rem -= static_cast<std::uint64_t>(n_frames) * per_frame;
             mc.clips.push_back(std::move(clip));
         }
     } catch (...) {
