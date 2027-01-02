@@ -102,7 +102,8 @@ Config Config::from_json(const std::string& path) {
     c.eps = j.get_float("rms_norm_eps", c.eps);
     c.rope_theta = j.get_float("rope_theta", c.rope_theta);
     c.timestep_shift = j.get_float("timestep_shift", c.timestep_shift);
-    if (c.n_q % c.n_kv != 0 || c.head_dim % 2 != 0) model_fail("unsupported head layout");
+    if (c.n_q <= 0 || c.n_kv <= 0 || c.head_dim <= 0 || c.layers <= 0 || c.hidden <= 0 ||
+        c.n_q % c.n_kv != 0 || c.head_dim % 2 != 0) model_fail("unsupported head layout");
     return c;
 }
 

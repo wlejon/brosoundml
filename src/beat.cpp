@@ -140,7 +140,7 @@ std::vector<float> beat_mono(const float* planar, std::size_t frames, std::size_
 BeatFit fit_beat(const std::vector<float>& env, double origin, double P0, bool search) {
     BeatFit best;
     double best_v = -1;
-    if (!(P0 > 0) || env.size() < 2) return best;
+    if (!std::isfinite(P0) || P0 < 1e-3 || !std::isfinite(origin) || env.size() < 2) return best;
     const int steps = search ? 15 : 0;
     const double last = static_cast<double>(env.size()) - 1;
     for (int j = -steps; j <= steps; ++j) {

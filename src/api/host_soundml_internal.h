@@ -235,8 +235,11 @@ inline std::vector<float> readFloat32Array(Value v, bool* ok = nullptr) {
         ev::Persistent root(v);  // rooted before the length read allocates
         Value lenVal = ev::getProperty(root.get(), "length");
         if (!ev::isNumber(lenVal)) return {};
+        const double d = ev::toDouble(lenVal);
+        constexpr double kMaxElements = 16.0 * 1024.0 * 1024.0;
+        if (!std::isfinite(d) || d < 0.0 || d > kMaxElements) return {};
         if (ok) *ok = true;
-        uint32_t len = static_cast<uint32_t>(ev::toDouble(lenVal));
+        uint32_t len = static_cast<uint32_t>(d);
         std::vector<float> out;
         out.reserve(len);
         for (uint32_t i = 0; i < len; ++i) {
@@ -309,8 +312,11 @@ inline std::vector<int32_t> readInt32Array(Value v, bool* ok = nullptr) {
         ev::Persistent root(v);  // rooted before the length read allocates
         Value lenVal = ev::getProperty(root.get(), "length");
         if (!ev::isNumber(lenVal)) return {};
+        const double d = ev::toDouble(lenVal);
+        constexpr double kMaxElements = 16.0 * 1024.0 * 1024.0;
+        if (!std::isfinite(d) || d < 0.0 || d > kMaxElements) return {};
         if (ok) *ok = true;
-        uint32_t len = static_cast<uint32_t>(ev::toDouble(lenVal));
+        uint32_t len = static_cast<uint32_t>(d);
         std::vector<int32_t> out;
         out.reserve(len);
         for (uint32_t i = 0; i < len; ++i) {
@@ -340,7 +346,10 @@ inline std::vector<uint8_t> readByteArray(Value v) {
         ev::Persistent root(v);  // rooted before the length read allocates
         Value lenVal = ev::getProperty(root.get(), "length");
         if (!ev::isNumber(lenVal)) return out;
-        uint32_t len = static_cast<uint32_t>(ev::toDouble(lenVal));
+        const double d = ev::toDouble(lenVal);
+        constexpr double kMaxElements = 16.0 * 1024.0 * 1024.0;
+        if (!std::isfinite(d) || d < 0.0 || d > kMaxElements) return out;
+        uint32_t len = static_cast<uint32_t>(d);
         out.reserve(len);
         for (uint32_t i = 0; i < len; ++i) {
             out.push_back(ev::toBool(ev::getElement(root.get(), i)) ? 1 : 0);
