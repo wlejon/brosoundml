@@ -156,6 +156,7 @@ target_sources(brosoundml PRIVATE
     src/wake_data.cpp
     src/wake_data_manifest.cpp
     src/phoneme_data.cpp
+    src/phoneme_data_cache.cpp
     src/bc_resnet2d.cpp
     src/bc_resnet2d_train.cpp
     src/voice_agent.cpp
