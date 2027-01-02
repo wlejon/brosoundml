@@ -10,6 +10,7 @@
 #include <brosoundml/yue2_stream.h>
 #include <brosoundml/yue2_vae.h>
 
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
@@ -29,8 +30,14 @@ struct HostYue2Vae {
     ModelGate busy;
 };
 
+struct AudioChunk {
+    std::int64_t sample0 = 0;
+    brosoundml::StereoAudio audio;
+};
+
 HostYue2* yue2Of(Value v);
 HostYue2Vae* vaeOf(Value v);
+void decorateYue2Vae(ObjectBuilder& b);
 
 // Params common to every entry point; false + err on a shape error.
 bool readParams(Value opts, brosoundml::Yue2Params& p, std::string& err);
