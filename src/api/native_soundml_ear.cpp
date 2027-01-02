@@ -150,11 +150,12 @@ bool readPrompts(Value v, int dim, std::vector<Prompt>& out, std::string& err) {
         err = "prompts must be a string or an array";
         return false;
     }
-    const uint32_t n = static_cast<uint32_t>(ev::toDouble(len));
-    if (n == 0) {
-        err = "prompts must not be empty";
+    const double nD = ev::toDouble(len);
+    if (!std::isfinite(nD) || nD < 1.0 || nD > 4096.0) {
+        err = "prompts length must be in [1, 4096]";
         return false;
     }
+    const uint32_t n = static_cast<uint32_t>(nD);
     for (uint32_t i = 0; i < n; ++i)
         if (!one(ev::getElement(root.get(), i))) return false;
     return true;

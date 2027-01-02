@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -90,7 +91,9 @@ bool readStems(Value v, std::vector<std::string>& out) {
     ev::Persistent root(v);
     Value len = ev::getProperty(root.get(), "length");
     if (!ev::isNumber(len)) return false;
-    const uint32_t n = static_cast<uint32_t>(ev::toDouble(len));
+    const double nD = ev::toDouble(len);
+    if (!std::isfinite(nD) || nD < 0.0 || nD > 256.0) return false;
+    const uint32_t n = static_cast<uint32_t>(nD);
     for (uint32_t i = 0; i < n; ++i) {
         Value e = ev::getElement(root.get(), i);
         if (!ev::isString(e)) return false;

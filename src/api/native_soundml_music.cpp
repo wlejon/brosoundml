@@ -510,6 +510,9 @@ Value launchMusic(Value self, std::span<const Value> a, size_t optsAt, std::shar
     job->wantProg = ev::isFunction(job->onProgress.get());
     // Slot capacities: every token / chunk a run can produce. Latent and audio
     // chunks are at most one per frame of the 24576-token context.
+    if (job->params.abc_sampling.max_tokens < 0 || job->params.abc_sampling.max_tokens > 65536 ||
+        job->params.semantic_sampling.max_tokens < 0 || job->params.semantic_sampling.max_tokens > 65536)
+        return ev::throwRangeError(std::string(fn) + ": maxTokens must be in [0, 65536]");
     if (job->wantAbc) job->abc.reserve(static_cast<size_t>(std::max(0, job->params.abc_sampling.max_tokens)) + 16);
     if (job->wantSem) job->sem.reserve(static_cast<size_t>(std::max(0, job->params.semantic_sampling.max_tokens)) + 16);
     if (job->wantLat) job->lat.reserve(24576);

@@ -542,7 +542,8 @@ Value omniVoiceLaunch(Value modelVal, Value textVal, Value optsVal, bool codesMo
         job->onError = getFunctionOpt(opts.get(), "onError");
         job->onStep = getFunctionOpt(opts.get(), "onStep");
     }
-    if (job->params.num_steps < 1) return ev::throwTypeError(fn + ": numSteps must be >= 1");
+    if (job->params.num_steps < 1 || job->params.num_steps > 4096)
+        return ev::throwRangeError(fn + ": numSteps must be in [1, 4096]");
 
     if (!w->busy.tryClaim())
         return ev::throwError(fn + ": an operation is already in flight on this model");
